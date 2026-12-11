@@ -92,18 +92,18 @@ settings:
 
   # 技能点配置
   skill-points:
-    # 每级发放整数规格；level 条件按正在累计的等级判断
+    # 每级发放数值规格；level 取值根表示正在累计的当前等级
     per-level:
       base: 2
-      modifiers:
+      calc:
+        main:
+          - call{f=early-level}
         early-level:
-          condition:
-            type: level
-            props:
-              min: 1
-              max: 30
-          operation: "+1"
-    # 关键等级一次性奖励，同样使用 base/modifiers 规格
+          conditions:
+            - expr{c="level >= 1 && level <= 30"}
+          actions:
+            - calc.add{v=1}
+    # 关键等级一次性奖励，同样使用 ActionValue 规格（{ base: ... } 天然兼容）
     bonuses:
       10:
         base: 5

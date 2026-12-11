@@ -369,7 +369,7 @@ class PlayerRoute {
 **核心特征**：
 - **职业线路隔离**：点数归属于 `PlayerRoute`，不同线路独立
 - **两级存储**：`current`（当前可用）+ `used`（累计消耗）
-- **Planners 自有整数规格**：per-level 和 bonuses 均使用 `com.gitee.planners.core.value.IntValueSpec`，支持有序修正与 level 等级条件
+- **统一 ActionValue 规格**：per-level 和 bonuses 均使用 `ActionValue`（`planners:value` 作用域，严格纯度策略），仅允许 `expr` 与 `level` 取值根
 - **无 Provider 层**：点数来源仅等级，直接由 `SkillPointsManager` 在升级事件中计算
 
 #### 3.4.1 存储
@@ -406,12 +406,14 @@ settings:
     # 每级发放：1至30级为3点，其后为2点
     per-level:
       base: 2
-      modifiers:
+      calc:
+        main:
+          - call{f=early-level}
         early-level:
-          condition:
-            type: level
-            props: {min: 1, max: 30}
-          operation: "+1"
+          conditions:
+            - expr{c="level >= 1 && level <= 30"}
+          actions:
+            - calc.add{v=1}
     # 关键等级一次性奖励
     bonuses:
       "10": {base: 5}

@@ -1,17 +1,21 @@
+import com.gitee.action.api.Action
+import com.gitee.action.engine.ActionServicesImpl
 import com.gitee.planners.core.skill.SkillPointsPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import taboolib.module.configuration.Configuration
 import taboolib.module.configuration.Type
 
 /**
- * 验证公共整数规格的等级累计、阶段奖励和严格配置边界。
+ * 验证基于 ActionValue 的技能点等级累计、阶段奖励与纯度边界约束。
  */
 class SkillPointsPolicyTest {
+
     /**
-     * Lv1 包含每级发放，阶段奖励只累计一次，跨级差额保持不变。
+     * Lv1 包含每级发放，阶段奖励只累计一次，存量 `{ base: ... }` 写法零改动兼容。
      */
     @Test
     fun accumulatesBaseAndMilestones() {
@@ -31,21 +35,23 @@ class SkillPointsPolicyTest {
     }
 
     /**
-     * 条件使用每次循环的等级，整数在全部修正完成后截断。
+     * 条件使用每次循环的 `level` 取值根，按 `calc` 流程顺序计算并向下取整。
      */
     @Test
     fun evaluatesLevelConditionsAndOrderedOperations() {
         val policy = policy("""
             per-level:
               base: 2
-              modifiers:
+              calc:
+                main:
+                  - call{f=early}
+                  - calc.div{v=2}
+                  - calc.mul{v=2}
                 early:
-                  condition:
-                    type: level
-                    props: {min: 1, max: 30}
-                  operation: '+1'
-                half: {operation: '/2'}
-                double: {operation: '*2'}
+                  conditions:
+                    - expr{c="level >= 1 && level <= 30"}
+                  actions:
+                    - calc.add{v=1}
             bonuses: {}
         """.trimIndent())
         assertEquals(90, policy.accumulated(30))
@@ -53,19 +59,20 @@ class SkillPointsPolicyTest {
     }
 
     /**
-     * 旧公式、非法条件、动态依赖及未支持结构必须被明确拒绝。
+     * 旧 modifiers/update 写法、非等级根、随机函数与非法字段必须在加载期拒绝。
      */
     @Test
     fun rejectsInvalidDefinitions() {
         val values = listOf(
             "per-level: 'if (level <= 30) 3 else 2'\nbonuses: {}",
             "per-level: {base: 2, update: [permission]}\nbonuses: {}",
-            "per-level: {base: 2, modifiers: {bad: {operation: '/0'}}}\nbonuses: {}",
+            "per-level: {base: 2, modifiers: {bad: {operation: '+1'}}}\nbonuses: {}",
             "per-level: {base: -1}\nbonuses: {}",
             "per-level: {base: 2}\nbonuses: {'0': {base: 1}}",
-            "per-level: {base: 2, modifiers: {bad: {condition: {type: permission}, operation: '+1'}}}\nbonuses: {}",
             "per-level: {base: 2, repeat: 2}\nbonuses: {}",
-            "per-level: {base: 2, modifiers: {bad: {condition: {type: level, props: {min: 1}}, operation: '+1'}}}\nbonuses: {}"
+            "per-level: {base: 2, calc: ['calc.add{v=\"random(1, 5)\"}']}\nbonuses: {}",
+            "per-level: {base: 2, calc: ['calc.add{v=\"player.level\"}']}\nbonuses: {}",
+            "per-level: {base: 2, calc: {main: ['call{f=bad}'], bad: {conditions: ['chance{v=0.5}'], actions: ['calc.add{v=1}']}}}\nbonuses: {}"
         )
         for (raw in values) {
             val error = assertThrows(IllegalArgumentException::class.java) { policy(raw) }
@@ -92,5 +99,19 @@ class SkillPointsPolicyTest {
      */
     private fun policy(raw: String): SkillPointsPolicy {
         return SkillPointsPolicy.parse(Configuration.loadFromString(raw, Type.YAML))
+    }
+
+    companion object {
+
+        /**
+         * 确保离线单元测试环境下 Action 运行时服务已安装。
+         */
+        @JvmStatic
+        @BeforeAll
+        fun installActionServices() {
+            if (!Action.isInstalled()) {
+                Action.install(ActionServicesImpl())
+            }
+        }
     }
 }
