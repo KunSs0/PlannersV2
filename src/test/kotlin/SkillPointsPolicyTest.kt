@@ -1,5 +1,6 @@
 import com.gitee.action.api.Action
 import com.gitee.action.engine.ActionServicesImpl
+import com.gitee.planners.Planners
 import com.gitee.planners.core.skill.SkillPointsPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -89,6 +90,53 @@ class SkillPointsPolicyTest {
         val fresh = policy("per-level: {base: 3}\nbonuses: {}")
         assertEquals(10, old.accumulated(5))
         assertEquals(15, fresh.accumulated(5))
+    }
+
+    /**
+     * 插件构造期 Action 尚未启用时，配置节点注入只能记录原始节点而不得提前解析；
+     * 待 Action 启用后首次读取及重载后读取均应正常生效。
+     */
+    @Test
+    fun defersPolicyParsingUntilActionServicesInstalled() {
+        assertTrue(Planners.skillPointsPolicy.isLazyMode)
+        val previous = if (Action.isInstalled()) {
+            Action.services()
+        } else {
+            null
+        }
+        try {
+            // 模拟插件实例化阶段（TabooLib INIT）：此时 Action 尚未执行 onEnable。
+            Action.uninstall()
+            val initial = Configuration.loadFromString(
+                "per-level: {base: 2}\nbonuses: {'5': {base: 4}}",
+                Type.YAML
+            )
+            Planners.skillPointsPolicy.reset(initial)
+            // 模拟 Action 启用完成后再于 onActive 阶段触发校验读取。
+            if (previous != null) {
+                Action.install(previous)
+            } else {
+                Action.install(ActionServicesImpl())
+            }
+            assertEquals(14, Planners.skillPointsPolicy.get().accumulated(5))
+            // 模拟配置重载：reset 清空缓存，再次 get 解析新配置。
+            val reloaded = Configuration.loadFromString(
+                "per-level: {base: 3}\nbonuses: {}",
+                Type.YAML
+            )
+            Planners.skillPointsPolicy.reset(reloaded)
+            assertEquals(15, Planners.skillPointsPolicy.get().accumulated(5))
+        } finally {
+            // 恢复用例前的 Action 服务状态，避免影响同进程其余测试。
+            if (previous != null) {
+                if (!Action.isInstalled()) {
+                    Action.install(previous)
+                } else if (Action.services() !== previous) {
+                    Action.uninstall()
+                    Action.install(previous)
+                }
+            }
+        }
     }
 
     /**

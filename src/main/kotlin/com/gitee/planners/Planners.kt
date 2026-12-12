@@ -33,6 +33,7 @@ import taboolib.module.configuration.Config
 import taboolib.module.configuration.ConfigNode
 import taboolib.module.configuration.ConfigNodeTransfer
 import taboolib.module.configuration.Configuration
+import taboolib.module.configuration.lazyConversion
 import taboolib.library.configuration.ConfigurationSection
 import taboolib.module.metrics.Metrics
 import taboolib.platform.BukkitPlugin
@@ -140,8 +141,15 @@ object Planners : Plugin() {
     @ConfigNode("settings.debug.selector.y-offset")
     val selectorDebugYOffset = 0.15
 
+    /**
+     * 技能点发放策略。
+     *
+     * 解析阶段依赖 `Action` 插件在 `ENABLE` 阶段安装的服务，不能在插件构造期（TabooLib `INIT`）
+     * 立即执行转换，否则会触发 `action services are not installed yet` 并中断同类的后续 `@ConfigNode` 注入；
+     * 改为懒加载后，由 `onActive` 与配置重载流程中的 [SkillPointsManager.prepare] 统一校验并缓存。
+     */
     @ConfigNode("settings.skill-points")
-    val skillPointsPolicy = ConfigNodeTransfer<ConfigurationSection, SkillPointsPolicy> {
+    val skillPointsPolicy = lazyConversion<ConfigurationSection, SkillPointsPolicy> {
         SkillPointsPolicy.parse(this)
     }
 
