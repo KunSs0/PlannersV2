@@ -40,7 +40,7 @@ class RayFlowFixtureTest {
               rayCharge:
                 conditions: ['expr{e="attr.mana >= skill.var.channelCost"}']
                 actions:
-                  - 'fc.resource{id=mana; delta=<-skill.var.channelCost>} @self'
+                  - 'fc.guage.take{id=mana; amount=<skill.var.channelCost>} @self'
                   - 'meta.set{key="sage_ray_ticks"; value=<skill.var.rayTicks - 1>; timeout=100} @self'
                   - 'meta.get{key="sage_ray_ticks"; to="rayTicks"; default=0} @self'
                   - 'call{func="rayHit"}'
@@ -78,6 +78,11 @@ class RayFlowFixtureTest {
         }
         assertEquals(1, step.conditions.size)
         assertEquals(4, step.actions.size)
+
+        // 扣费在资源充足的子流程中执行，保留每 tick 的小数费用。
+        val charge = requireNotNull(spec.flow("rayCharge"))
+        assertEquals("fc.guage.take", charge.actions[0].action.id)
+        assertTrue(charge.actions[0].arguments.isDynamic("amount"))
         assertEquals("delay", step.actions[2].action.id)
         assertEquals("call", step.actions[3].action.id)
 
