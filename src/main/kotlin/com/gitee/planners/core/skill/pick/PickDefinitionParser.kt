@@ -5,6 +5,9 @@ import com.gitee.planners.api.pick.EntityPickDefinition
 import com.gitee.planners.api.pick.PickConfig
 import com.gitee.planners.api.pick.PickDefinition
 import com.gitee.planners.api.pick.PositionPickDefinition
+import com.gitee.planners.module.action.query.QueryRef
+import com.gitee.planners.module.action.query.QueryTemplate
+import com.gitee.planners.module.action.query.QueryText
 
 /**
  * `__option__.pick` 配置解析。
@@ -54,13 +57,26 @@ object PickDefinitionParser {
      */
     private fun parsePosition(config: PickConfig, path: String, maxDurationTicks: Int): PickDefinition {
         rejectUnknown(config, POSITION_KEYS, path)
-        val range = readPositiveDouble(config, "range", path)
+        val rangeRef = readRangeRef(config, path)
         val placement = config.getString("placement")
         if (placement == null || placement.isBlank()) {
             throw IllegalArgumentException("$path.placement 不能为空")
         }
+        val trimmedPlacement = placement.trim()
         val requireLineOfSight = readBoolean(config, "require-line-of-sight", path)
-        return PositionPickDefinition(maxDurationTicks, range, placement.trim(), requireLineOfSight)
+        val staticRange = literalPositiveDouble(rangeRef)
+        if (staticRange != null) {
+            return PositionPickDefinition(maxDurationTicks, staticRange, trimmedPlacement, requireLineOfSight)
+        }
+        return DynamicRangePickDefinition(
+            type = PositionPickDefinition.TYPE,
+            maxDurationTicks = maxDurationTicks,
+            rangeRef = rangeRef,
+            rangePath = "$path.range",
+            builder = { resolvedRange ->
+                PositionPickDefinition(maxDurationTicks, resolvedRange, trimmedPlacement, requireLineOfSight)
+            },
+        )
     }
 
     /**
@@ -73,14 +89,26 @@ object PickDefinitionParser {
      */
     private fun parseEntity(config: PickConfig, path: String, maxDurationTicks: Int): PickDefinition {
         rejectUnknown(config, ENTITY_KEYS, path)
-        val range = readPositiveDouble(config, "range", path)
+        val rangeRef = readRangeRef(config, path)
         val maxAngleDegrees = readPositiveDouble(config, "max-angle-degrees", path)
         if (maxAngleDegrees > 180.0) {
             throw IllegalArgumentException("$path.max-angle-degrees 必须在 0..180 之间")
         }
         val requireLineOfSight = readBoolean(config, "require-line-of-sight", path)
         val fallback = readFallback(config, path)
-        return EntityPickDefinition(maxDurationTicks, range, maxAngleDegrees, requireLineOfSight, fallback)
+        val staticRange = literalPositiveDouble(rangeRef)
+        if (staticRange != null) {
+            return EntityPickDefinition(maxDurationTicks, staticRange, maxAngleDegrees, requireLineOfSight, fallback)
+        }
+        return DynamicRangePickDefinition(
+            type = EntityPickDefinition.TYPE,
+            maxDurationTicks = maxDurationTicks,
+            rangeRef = rangeRef,
+            rangePath = "$path.range",
+            builder = { resolvedRange ->
+                EntityPickDefinition(maxDurationTicks, resolvedRange, maxAngleDegrees, requireLineOfSight, fallback)
+            },
+        )
     }
 
     /**
@@ -156,6 +184,57 @@ object PickDefinitionParser {
         val value = config.getInt(key)
         if (value <= 0) {
             throw IllegalArgumentException("$path.$key 必须大于 0")
+        }
+        return value
+    }
+
+    /**
+     * 读取射程字段，兼容静态正数与动态查询/数值表达式。
+     *
+     * @param config 配置段。
+     * @param path 配置路径。
+     * @return 加载期已通过语法与静态数值校验的取值引用。
+     */
+    private fun readRangeRef(config: PickConfig, path: String): QueryRef {
+        val fieldPath = "$path.range"
+        if (!config.contains("range")) {
+            throw IllegalArgumentException("$fieldPath 不能为空")
+        }
+        val raw = config.getString("range")
+        if (raw == null || raw.isBlank()) {
+            throw IllegalArgumentException("$fieldPath 不能为空")
+        }
+        val trimmed = raw.trim()
+        if (!QueryText.isWrapped(trimmed) && QueryTemplate.looksLikeTemplate(trimmed)) {
+            throw IllegalArgumentException("$fieldPath 不能使用文本模板，请写数字或数值表达式：$raw")
+        }
+        val ref = QueryRef.parse(trimmed, fieldPath)
+        if (ref.isLiteral()) {
+            val number = literalPositiveDouble(ref)
+            if (number == null) {
+                throw IllegalArgumentException("$fieldPath 必须为有限正数或合法数值表达式：$raw")
+            }
+        }
+        return ref
+    }
+
+    /**
+     * 当取值引用为字面量且是有限正数时提取其数值。
+     *
+     * @param ref 已解析的取值引用。
+     * @return 有限正数；动态引用或非法字面量返回 null。
+     */
+    private fun literalPositiveDouble(ref: QueryRef): Double? {
+        if (!ref.isLiteral()) {
+            return null
+        }
+        val literal = ref.literalValue()
+        if (literal !is Number) {
+            return null
+        }
+        val value = literal.toDouble()
+        if (!value.isFinite() || value <= 0.0) {
+            return null
         }
         return value
     }

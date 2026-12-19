@@ -15,6 +15,9 @@ import com.gitee.planners.api.pick.PickContext
 import com.gitee.planners.api.pick.PickPresentationRegistry
 import com.gitee.planners.core.player.PlayerSkill
 import com.gitee.planners.core.skill.ExecutableResult
+import com.gitee.planners.core.skill.context.SkillExecutionContext
+import com.gitee.planners.module.action.ActionScopeFactory
+import com.gitee.planners.module.action.query.QueryScope
 import org.bukkit.entity.Player
 import org.bukkit.event.player.PlayerQuitEvent
 import taboolib.common.LifeCycle
@@ -41,12 +44,41 @@ object PickSessionManager : PickInputReceiver {
      *
      * @param player 当前施法者。
      * @param skill 当前玩家技能。
+     * @param sourceKey 触发本次指向的按键标识。
      * @param onConfirmed 服务端校验成功后的释放续体。
      * @return 创建成功时返回 true；未注册运行时创建器时返回 false。
      */
-    fun start(player: Player, skill: PlayerSkill, sourceKey: String, onConfirmed: (PickResult) -> ExecutableResult): Boolean {
-        val definition = skill.immutable.pick
-        if (definition == null) {
+    fun start(
+        player: Player,
+        skill: PlayerSkill,
+        sourceKey: String,
+        onConfirmed: (PickResult) -> ExecutableResult,
+    ): Boolean {
+        return start(player, skill, sourceKey, null, onConfirmed)
+    }
+
+    /**
+     * 按本次施法上下文创建一个指向会话。
+     *
+     * 动态 `pick.range` 会在创建会话前按 [execution] 一次求值，
+     * 传给表现层与服务端校验的始终是带确定数值的 [PickDefinition]。
+     *
+     * @param player 当前施法者。
+     * @param skill 当前玩家技能。
+     * @param sourceKey 触发本次指向的按键标识。
+     * @param execution 本次施法的执行上下文；缺少时按玩家与技能等级构建基础查询上下文。
+     * @param onConfirmed 服务端校验成功后的释放续体。
+     * @return 创建成功时返回 true；未注册运行时创建器时返回 false。
+     */
+    fun start(
+        player: Player,
+        skill: PlayerSkill,
+        sourceKey: String,
+        execution: SkillExecutionContext?,
+        onConfirmed: (PickResult) -> ExecutableResult,
+    ): Boolean {
+        val rawDefinition = skill.immutable.pick
+        if (rawDefinition == null) {
             return false
         }
         val presentation = PickPresentationRegistry.getOrNull()
@@ -55,10 +87,11 @@ object PickSessionManager : PickInputReceiver {
             reportFailure(player, skill, sourceKey, PickFailureReason.NO_PRESENTATION)
             return false
         }
+        val definition = resolveDefinition(player, skill, rawDefinition, execution)
         cancel(player, PickCloseReason.REPLACED)
         val sessionId = nextSessionId.getAndIncrement()
-        // 过滤器按本次施法编译：目标规则可能依赖施法者与技能等级，不能跨会话复用。
-        val filter = PickFilterCompiler.compile(player, skill.immutable, skill.immutable.pickFilterSteps)
+        // 过滤器按本次施法编译：目标规则可能依赖施法者、技能等级与变量，不能跨会话复用。
+        val filter = PickFilterCompiler.compile(player, skill.immutable, skill.immutable.pickFilterSteps, execution)
         val context = PickContext(sessionId, player, skill, definition, sourceKey, filter)
         val session = PlannersPickSession(context, presentation)
         val entry = Entry(sessionId, definition.type, sourceKey, skill, player, session, onConfirmed, resolveFallback(definition))
@@ -77,6 +110,58 @@ object PickSessionManager : PickInputReceiver {
             throw throwable
         }
         return true
+    }
+
+    /**
+     * 解析本次会话使用的指向定义；静态定义原样返回，动态射程定义按当前上下文现算。
+     *
+     * @param player 当前施法者。
+     * @param skill 当前玩家技能。
+     * @param definition 技能配置上解析出的指向定义。
+     * @param execution 本次施法的执行上下文。
+     * @return 带确定正数射程的运行时指向定义。
+     */
+    internal fun resolveDefinition(
+        player: Player,
+        skill: PlayerSkill,
+        definition: PickDefinition,
+        execution: SkillExecutionContext?,
+    ): PickDefinition {
+        if (definition !is DynamicRangePickDefinition) {
+            return definition
+        }
+        val scope = buildPickScope(player, skill, execution)
+        return definition.resolve(scope)
+    }
+
+    /**
+     * 构造指向射程求值使用的查询上下文。
+     *
+     * @param player 当前施法者。
+     * @param skill 当前玩家技能。
+     * @param execution 本次施法的执行上下文。
+     * @return 查询上下文。
+     */
+    private fun buildPickScope(
+        player: Player,
+        skill: PlayerSkill,
+        execution: SkillExecutionContext?,
+    ): QueryScope {
+        if (execution != null) {
+            val variables = LinkedHashMap<String, Any?>()
+            for (entry in execution.variableSnapshot().entries) {
+                variables[entry.key] = entry.value
+            }
+            return ActionScopeFactory.forExecution(execution, variables)
+        }
+        return ActionScopeFactory.forPlayer(
+            player,
+            skill.immutable,
+            skill.level,
+            emptyMap(),
+            null,
+            "skill:" + skill.id + ".pick",
+        )
     }
 
     /**

@@ -193,7 +193,7 @@ object PlannersAPI {
             if (sourceKey.isEmpty()) {
                 return ExecutableResult.cancelledWithEvent()
             }
-            val started = PickSessionManager.start(player, skill, sourceKey) { result ->
+            val started = PickSessionManager.start(player, skill, sourceKey, execution) { result ->
                 continueAfterPick(player, skill, execution, sortedConditions, result)
             }
             if (!started) {
