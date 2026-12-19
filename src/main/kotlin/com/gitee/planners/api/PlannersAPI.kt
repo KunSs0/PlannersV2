@@ -183,18 +183,10 @@ object PlannersAPI {
         val execution = newExecution(player, skill)
         // 在条件读取最终时间前准备快照，后续延迟和最终校验不会重复应用急速。
         SkillTimingService.prepare(player, execution)
-        val castConditionFailure = SkillCastConditionRegistry.verify(player, skill, execution, skill.immutable.castConditions)
-        if (castConditionFailure != null) {
-            player.sendMessage(castConditionFailure)
-            return ExecutableResult.cancelledWithEvent()
-        }
         val sortedConditions = castPreConditions.sortedBy { it.priority }
-        for (condition in sortedConditions) {
-            val result = condition.verify(player, skill, execution)
-            if (result is CastPreConditionResult.Failure) {
-                reportPreConditionFailure(player, skill, result)
-                return ExecutableResult.preConditionFailed(result)
-            }
+        val preFailure = verifyCastConditions(player, skill, execution, sortedConditions)
+        if (preFailure != null) {
+            return preFailure
         }
         val pick = skill.immutable.pick
         if (pick != null) {
@@ -218,6 +210,9 @@ object PlannersAPI {
     /**
      * 指向确认后进入常规释放后半段。
      *
+     * 指向结果会先写入执行上下文，并重新校验 `castConditions` 与释放前条件；
+     * 任一条件拒绝时直接中止，不进入 Pre 事件、施法等待或外部动作 Hook。
+     *
      * @param player 当前施法者。
      * @param skill 当前玩家技能。
      * @param execution 已在按下时计算变量和时间快照的执行上下文。
@@ -225,7 +220,20 @@ object PlannersAPI {
      * @param pick 已确认的指向性结果。
      * @return 最终释放结果。
      */
-    private fun continueAfterPick(player: Player, skill: PlayerSkill, execution: SkillExecutionContext, sortedConditions: List<CastPreCondition>, pick: PickResult): ExecutableResult {
+    internal fun continueAfterPick(
+        player: Player,
+        skill: PlayerSkill,
+        execution: SkillExecutionContext,
+        sortedConditions: List<CastPreCondition>,
+        pick: PickResult,
+    ): ExecutableResult {
+        // 指向结果先写入执行上下文，确保依赖目标快照的条件能在动作锁之前拒绝施放。
+        execution.context.pick = pick
+        execution.setVariable("pick", pick)
+        val failure = verifyCastConditions(player, skill, execution, sortedConditions)
+        if (failure != null) {
+            return failure
+        }
         if (!PlayerSkillCastEvent.Pre(player, skill).call()) {
             return ExecutableResult.cancelledWithEvent()
         }
@@ -247,6 +255,13 @@ object PlannersAPI {
         val timing = execution.timing
         check(timing != null) { "技能时间尚未准备：${skill.id}" }
         return SkillCastingSessions.begin(player, timing.castTimeTicks) {
+            if (timing.castTimeTicks > 0) {
+                // 施法等待期间状态可能变化，在进入外部动作 Hook 前先复核一次条件。
+                val failure = verifyCastConditions(player, skill, execution, sortedConditions)
+                if (failure != null) {
+                    return@begin failure
+                }
+            }
             executeInputHook(player, skill, execution, sortedConditions, pick)
         }
     }
@@ -291,6 +306,34 @@ object PlannersAPI {
             execution.context.pick = pick
             execution.setVariable("pick", pick)
         }
+        val failure = verifyCastConditions(player, skill, execution, sortedConditions)
+        if (failure != null) {
+            return failure
+        }
+        for (condition in sortedConditions) {
+            condition.consume(player, skill, execution)
+        }
+        SkillCastConditionRegistry.consume(player, skill, execution, skill.immutable.castConditions)
+        skill.immutable.execute(execution)
+        PlayerSkillCastEvent.Post(player, skill).call()
+        return ExecutableResult.successful()
+    }
+
+    /**
+     * 统一校验技能的 `castConditions` 与已排序的释放前条件，并在拒绝时派发反馈。
+     *
+     * @param player 当前施法者。
+     * @param skill 当前玩家技能。
+     * @param execution 当前执行上下文。
+     * @param sortedConditions 已排序的释放前条件。
+     * @return 全部通过时返回 null；任一条件拒绝时返回对应的失败结果。
+     */
+    private fun verifyCastConditions(
+        player: Player,
+        skill: PlayerSkill,
+        execution: SkillExecutionContext,
+        sortedConditions: List<CastPreCondition>,
+    ): ExecutableResult? {
         val castConditionFailure = SkillCastConditionRegistry.verify(player, skill, execution, skill.immutable.castConditions)
         if (castConditionFailure != null) {
             player.sendMessage(castConditionFailure)
@@ -303,13 +346,7 @@ object PlannersAPI {
                 return ExecutableResult.preConditionFailed(result)
             }
         }
-        for (condition in sortedConditions) {
-            condition.consume(player, skill, execution)
-        }
-        SkillCastConditionRegistry.consume(player, skill, execution, skill.immutable.castConditions)
-        skill.immutable.execute(execution)
-        PlayerSkillCastEvent.Post(player, skill).call()
-        return ExecutableResult.successful()
+        return null
     }
 
     /**
