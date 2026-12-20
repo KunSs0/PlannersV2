@@ -111,6 +111,10 @@ object ActionScopeFactory {
      * @param variables 本次已计算的技能变量。
      * @param target 当前目标；无目标传 null。
      * @param label 配置路径前缀，用于错误信息。
+     * @param payload 本次回调的外部载荷。
+     * @param caster 本次施法发起者。
+     * @param job 显式指定的职业定义；为空时从玩家档案读取当前职业。
+     * @param lazySkillVariables 是否启用技能变量按需惰性求值，供 `hook.attributes` 等未预求值作用域使用。
      * @return 查询上下文。
      */
     fun forPlayer(
@@ -123,6 +127,7 @@ object ActionScopeFactory {
         payload: Map<String, Any?> = emptyMap(),
         caster: Any? = player,
         job: ImmutableJob? = null,
+        lazySkillVariables: Boolean = false,
     ): QueryScope {
         val template = resolveTemplate(player)
         val resolvedJob = if (job != null) {
@@ -145,6 +150,9 @@ object ActionScopeFactory {
         val anchoredReader: (Any?, Any?) -> Boolean = { currentTarget, currentSender ->
             com.gitee.planners.module.compat.mythic.MythicThreatAccess.anchored(currentTarget, currentSender)
         }
+        val skillFieldReader: (Any, String) -> Any? = { value, field ->
+            readSkillField(value, field, level)
+        }
         val jobFieldReader: (Any, String) -> Any? = { value, field ->
             readJobField(value, field)
         }
@@ -162,6 +170,27 @@ object ActionScopeFactory {
             anchoredReader = anchoredReader,
             jobFieldReader = jobFieldReader,
         )
+        val skillVariableReader = if (lazySkillVariables) {
+            createSkillVariableReader(
+                player = player,
+                caster = caster,
+                target = target,
+                skill = skill,
+                job = resolvedJob,
+                template = template,
+                label = label,
+                skillFieldReader = skillFieldReader,
+                jobFieldReader = jobFieldReader,
+                jobVariableReader = jobVariableReader,
+                profileFieldReader = profileReader,
+                dataReader = dataReader,
+                attrReader = attrReader,
+                nodeReader = nodeReader,
+                anchoredReader = anchoredReader,
+            )
+        } else {
+            { null }
+        }
         return QueryScope(
             sender = player,
             caster = caster,
@@ -170,9 +199,8 @@ object ActionScopeFactory {
             job = resolvedJob,
             profile = template,
             variables = variables,
-            skillFieldReader = { value, field ->
-                readSkillField(value, field, level)
-            },
+            skillFieldReader = skillFieldReader,
+            skillVariableReader = skillVariableReader,
             jobFieldReader = jobFieldReader,
             jobVariableReader = jobVariableReader,
             profileFieldReader = profileReader,
@@ -238,6 +266,7 @@ object ActionScopeFactory {
             profile = base.profile,
             variables = base.variables,
             skillFieldReader = base.skillFieldReader,
+            skillVariableReader = base.skillVariableReader,
             jobFieldReader = base.jobFieldReader,
             jobVariableReader = base.jobVariableReader,
             profileFieldReader = base.profileFieldReader,
@@ -390,6 +419,70 @@ object ActionScopeFactory {
                 attrReader = attrReader,
                 nodeReader = nodeReader,
                 label = if (label.isEmpty()) "job:" + job.id else label + ":job:" + job.id,
+                anchoredReader = anchoredReader,
+            )
+        }
+        return { name -> evaluator.resolve(name) }
+    }
+
+    /**
+     * 构造按需惰性求值的技能变量读取器。
+     *
+     * @param player 玩家。
+     * @param caster 初始施法者。
+     * @param target 当前目标。
+     * @param skill 当前技能；为空时返回恒空读取器。
+     * @param job 当前职业。
+     * @param template 玩家档案。
+     * @param label 配置路径前缀。
+     * @param skillFieldReader 技能字段读取器。
+     * @param jobFieldReader 职业字段读取器。
+     * @param jobVariableReader 职业变量读取器。
+     * @param profileFieldReader 档案字段读取器。
+     * @param dataReader 共享标记读取器。
+     * @param attrReader 属性读取器。
+     * @param nodeReader 技能树节点读取器。
+     * @param anchoredReader 仇恨锚定读取器。
+     * @return 技能变量读取器。
+     */
+    private fun createSkillVariableReader(
+        player: Player,
+        caster: Any?,
+        target: Any?,
+        skill: ImmutableSkill?,
+        job: ImmutableJob?,
+        template: PlayerTemplate?,
+        label: String,
+        skillFieldReader: (Any, String) -> Any?,
+        jobFieldReader: (Any, String) -> Any?,
+        jobVariableReader: (String) -> Any?,
+        profileFieldReader: (Any, String) -> Any?,
+        dataReader: (String) -> Any?,
+        attrReader: (String) -> Double?,
+        nodeReader: (String, String) -> Int,
+        anchoredReader: (Any?, Any?) -> Boolean,
+    ): (String) -> Any? {
+        if (skill == null || skill.immutableVariables.isEmpty()) {
+            return { null }
+        }
+        val evaluator = SkillVariableEvaluator(skill) { variableReader ->
+            QueryScope(
+                sender = player,
+                caster = caster,
+                target = target,
+                skill = skill,
+                job = job,
+                profile = template,
+                variables = emptyMap(),
+                skillFieldReader = skillFieldReader,
+                skillVariableReader = variableReader,
+                jobFieldReader = jobFieldReader,
+                jobVariableReader = jobVariableReader,
+                profileFieldReader = profileFieldReader,
+                dataReader = dataReader,
+                attrReader = attrReader,
+                nodeReader = nodeReader,
+                label = if (label.isEmpty()) "skill:" + skill.id else label,
                 anchoredReader = anchoredReader,
             )
         }

@@ -90,7 +90,7 @@ class HookAttributeSource : AttributeSource {
             if (skillLevel <= 0) {
                 continue
             }
-            val scope = createSkillScope(player, skill.immutable, skillLevel)
+            val scope = createSkillScope(player, skill.immutable, skillLevel, playerRouter.getCurrentJob())
             for (entry in expressions) {
                 val value = AttributeExpressions.evaluate(entry.value, scope)
                 if (value != null) {
@@ -103,19 +103,30 @@ class HookAttributeSource : AttributeSource {
     /**
      * 构造技能属性的求值上下文。
      *
+     * 启用技能变量按需惰性求值，使 `hook.attributes` 可直接读取 `skill.var.*`，
+     * 同时避免未被引用的战斗公式变量在属性汇总阶段触发重入。
+     *
      * @param player 玩家。
      * @param skill 技能定义。
      * @param skillLevel 技能等级。
+     * @param job 当前职业定义。
      * @return 查询上下文。
      */
-    private fun createSkillScope(player: Player, skill: ImmutableSkill, skillLevel: Int): QueryScope {
+    private fun createSkillScope(
+        player: Player,
+        skill: ImmutableSkill,
+        skillLevel: Int,
+        job: ImmutableJob,
+    ): QueryScope {
         return ActionScopeFactory.forPlayer(
-            player,
-            skill,
-            skillLevel,
-            emptyMap(),
-            null,
-            "skill:" + skill.id + ":attribute",
+            player = player,
+            skill = skill,
+            level = skillLevel,
+            variables = emptyMap(),
+            target = null,
+            label = "skill:" + skill.id + ":attribute",
+            job = job,
+            lazySkillVariables = true,
         )
     }
 

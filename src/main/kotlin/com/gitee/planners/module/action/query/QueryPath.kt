@@ -397,7 +397,7 @@ class QueryPath private constructor(
             if (scope.variables.containsKey(lowered)) {
                 return scope.variables[lowered]
             }
-            return null
+            return scope.skillVariableReader(name)
         }
         val skill = scope.skill
         if (skill == null) {
