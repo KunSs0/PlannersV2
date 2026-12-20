@@ -37,6 +37,7 @@ class QueryPath private constructor(
             QueryRoot.CASTER -> resolveCaster(scope)
             QueryRoot.TARGET -> resolveTarget(scope)
             QueryRoot.SKILL -> resolveSkill(scope)
+            QueryRoot.JOB -> resolveJob(scope)
             QueryRoot.PROFILE -> resolveProfile(scope)
             QueryRoot.DATA -> queryData(scope)
             QueryRoot.ATTR -> queryAttr(scope)
@@ -405,6 +406,30 @@ class QueryPath private constructor(
         return scope.skillFieldReader(skill, key)
     }
 
+    /**
+     * 读取职业字段与职业预设变量。
+     *
+     * 只有 `job.var.<变量名>` 读职业变量，`id` / `name` 读职业自身字段。
+     */
+    private fun resolveJob(scope: QueryScope): Any? {
+        val field = segments.firstOrNull()
+        if (field == null) {
+            return scope.job
+        }
+        val key = field.lowercase(Locale.ROOT)
+        if (key == VAR_SEGMENT) {
+            if (segments.size < 2) {
+                return null
+            }
+            return scope.jobVariableReader(segments[1])
+        }
+        val job = scope.job
+        if (job == null) {
+            return null
+        }
+        return scope.jobFieldReader(job, key)
+    }
+
     /** 读取玩家档案字段。 */
     private fun resolveProfile(scope: QueryScope): Any? {
         val field = segments.firstOrNull()
@@ -506,6 +531,20 @@ class QueryPath private constructor(
                     throw IllegalArgumentException(
                         "$label skill path '$trimmed' must be '<skill.var.{变量名}>', '<skill.level>', " +
                             "'<skill.id>' or '<skill.name>'; 变量不再直接挂在 skill 下。",
+                    )
+                }
+            }
+            if (root == QueryRoot.JOB && segments.isNotEmpty()) {
+                val head = segments[0].lowercase(Locale.ROOT)
+                if (head == VAR_SEGMENT) {
+                    if (segments.size != 2) {
+                        throw IllegalArgumentException(
+                            "$label job path '$trimmed' must be '<job.var.{变量名}>' with exactly one variable name.",
+                        )
+                    }
+                } else if (head != "id" && head != "name") {
+                    throw IllegalArgumentException(
+                        "$label job path '$trimmed' must be '<job.var.{变量名}>', '<job.id>' or '<job.name>'.",
                     )
                 }
             }

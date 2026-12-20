@@ -2,6 +2,7 @@ package com.gitee.planners.module.action
 
 import com.gitee.planners.api.PlayerTemplateAPI.plannersTemplate
 import com.gitee.planners.api.job.target.ProxyTarget
+import com.gitee.planners.core.config.ImmutableJob
 import com.gitee.planners.core.config.ImmutableSkill
 import com.gitee.planners.core.player.PlayerRoute
 import com.gitee.planners.core.player.PlayerTemplate
@@ -121,35 +122,66 @@ object ActionScopeFactory {
         label: String = "",
         payload: Map<String, Any?> = emptyMap(),
         caster: Any? = player,
+        job: ImmutableJob? = null,
     ): QueryScope {
         val template = resolveTemplate(player)
+        val resolvedJob = if (job != null) {
+            job
+        } else {
+            resolveCurrentJob(template)
+        }
+        val profileReader: (Any, String) -> Any? = { value, field ->
+            readProfileField(value, field)
+        }
+        val dataReader: (String) -> Any? = { key ->
+            readMetadata(player, key)
+        }
+        val attrReader: (String) -> Double? = { key ->
+            readAttr(player, key)
+        }
+        val nodeReader: (String, String) -> Int = { tree, node ->
+            readNodeLevel(template, tree, node)
+        }
+        val anchoredReader: (Any?, Any?) -> Boolean = { currentTarget, currentSender ->
+            com.gitee.planners.module.compat.mythic.MythicThreatAccess.anchored(currentTarget, currentSender)
+        }
+        val jobFieldReader: (Any, String) -> Any? = { value, field ->
+            readJobField(value, field)
+        }
+        val jobVariableReader = createJobVariableReader(
+            player = player,
+            caster = caster,
+            target = target,
+            job = resolvedJob,
+            template = template,
+            label = label,
+            profileFieldReader = profileReader,
+            dataReader = dataReader,
+            attrReader = attrReader,
+            nodeReader = nodeReader,
+            anchoredReader = anchoredReader,
+            jobFieldReader = jobFieldReader,
+        )
         return QueryScope(
             sender = player,
             caster = caster,
             target = target,
             skill = skill,
+            job = resolvedJob,
             profile = template,
             variables = variables,
             skillFieldReader = { value, field ->
                 readSkillField(value, field, level)
             },
-            profileFieldReader = { value, field ->
-                readProfileField(value, field)
-            },
-            dataReader = { key ->
-                readMetadata(player, key)
-            },
-            attrReader = { key ->
-                readAttr(player, key)
-            },
-            nodeReader = { tree, node ->
-                readNodeLevel(template, tree, node)
-            },
+            jobFieldReader = jobFieldReader,
+            jobVariableReader = jobVariableReader,
+            profileFieldReader = profileReader,
+            dataReader = dataReader,
+            attrReader = attrReader,
+            nodeReader = nodeReader,
             label = label,
             payload = payload,
-            anchoredReader = { target, sender ->
-                com.gitee.planners.module.compat.mythic.MythicThreatAccess.anchored(target, sender)
-            },
+            anchoredReader = anchoredReader,
         )
     }
 
@@ -202,9 +234,12 @@ object ActionScopeFactory {
             caster = base.caster,
             target = base.target,
             skill = base.skill,
+            job = base.job,
             profile = base.profile,
             variables = base.variables,
             skillFieldReader = base.skillFieldReader,
+            jobFieldReader = base.jobFieldReader,
+            jobVariableReader = base.jobVariableReader,
             profileFieldReader = base.profileFieldReader,
             dataReader = base.dataReader,
             attrReader = base.attrReader,
@@ -269,6 +304,96 @@ object ActionScopeFactory {
             "level" -> level
             else -> null
         }
+    }
+
+    /**
+     * 读取职业字段。
+     *
+     * @param value 职业对象。
+     * @param field 字段名（小写）。
+     * @return 字段值；不支持时返回 null。
+     */
+    private fun readJobField(value: Any, field: String): Any? {
+        if (value !is ImmutableJob) {
+            return null
+        }
+        return when (field) {
+            "id" -> value.id
+            "name" -> value.name
+            else -> null
+        }
+    }
+
+    /**
+     * 解析玩家当前激活的职业定义。
+     *
+     * @param template 玩家档案。
+     * @return 当前职业；未选职业时返回 null。
+     */
+    private fun resolveCurrentJob(template: PlayerTemplate?): ImmutableJob? {
+        if (template == null) {
+            return null
+        }
+        val router = template.playerRouter
+        if (router == null) {
+            return null
+        }
+        return router.getCurrentJob()
+    }
+
+    /**
+     * 构造按需惰性求值的职业变量读取器。
+     *
+     * @param player 玩家。
+     * @param caster 初始施法者。
+     * @param target 当前目标。
+     * @param job 当前职业；为空时返回恒空读取器。
+     * @param template 玩家档案。
+     * @param label 配置路径前缀。
+     * @param profileFieldReader 档案字段读取器。
+     * @param dataReader 共享标记读取器。
+     * @param attrReader 属性读取器。
+     * @param nodeReader 技能树节点读取器。
+     * @param anchoredReader 仇恨锚定读取器。
+     * @param jobFieldReader 职业字段读取器。
+     * @return 职业变量读取器。
+     */
+    private fun createJobVariableReader(
+        player: Player,
+        caster: Any?,
+        target: Any?,
+        job: ImmutableJob?,
+        template: PlayerTemplate?,
+        label: String,
+        profileFieldReader: (Any, String) -> Any?,
+        dataReader: (String) -> Any?,
+        attrReader: (String) -> Double?,
+        nodeReader: (String, String) -> Int,
+        anchoredReader: (Any?, Any?) -> Boolean,
+        jobFieldReader: (Any, String) -> Any?,
+    ): (String) -> Any? {
+        if (job == null || job.immutableVariables.isEmpty()) {
+            return { null }
+        }
+        val evaluator = JobVariableEvaluator(job) { variableReader ->
+            QueryScope(
+                sender = player,
+                caster = caster,
+                target = target,
+                job = job,
+                profile = template,
+                variables = emptyMap(),
+                jobFieldReader = jobFieldReader,
+                jobVariableReader = variableReader,
+                profileFieldReader = profileFieldReader,
+                dataReader = dataReader,
+                attrReader = attrReader,
+                nodeReader = nodeReader,
+                label = if (label.isEmpty()) "job:" + job.id else label + ":job:" + job.id,
+                anchoredReader = anchoredReader,
+            )
+        }
+        return { name -> evaluator.resolve(name) }
     }
 
     /** 读取档案字段。 */

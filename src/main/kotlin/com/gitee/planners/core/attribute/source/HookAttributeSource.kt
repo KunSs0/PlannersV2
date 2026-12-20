@@ -2,6 +2,7 @@ package com.gitee.planners.core.attribute.source
 
 import com.gitee.planners.api.PlayerTemplateAPI.plannersTemplate
 import com.gitee.planners.api.attribute.AttributeSource
+import com.gitee.planners.core.config.ImmutableJob
 import com.gitee.planners.core.config.ImmutableSkill
 import com.gitee.planners.core.skilltree.SkillTreeNodeEffectService
 import com.gitee.planners.module.action.ActionScopeFactory
@@ -32,7 +33,7 @@ class HookAttributeSource : AttributeSource {
         }
         val result = mutableMapOf<String, Double>()
 
-        applyJobAttributes(entity, playerRouter.getCurrentJob().attributeExpressions, result)
+        applyJobAttributes(entity, playerRouter.getCurrentJob(), result)
         applySkillAttributes(entity, playerRouter, result)
 
         val nodeAttributes = SkillTreeNodeEffectService.getAttributes(template)
@@ -46,18 +47,19 @@ class HookAttributeSource : AttributeSource {
      * 累加职业属性。
      *
      * @param player 玩家。
-     * @param expressions 已编译的属性表达式。
+     * @param job 当前职业定义。
      * @param result 属性累加结果。
      */
     private fun applyJobAttributes(
         player: Player,
-        expressions: Map<String, com.gitee.planners.module.action.query.QueryRef>,
+        job: ImmutableJob,
         result: MutableMap<String, Double>,
     ) {
+        val expressions = job.attributeExpressions
         if (expressions.isEmpty()) {
             return
         }
-        val scope = ActionScopeFactory.forPlayer(player, null, 0, emptyMap(), null, "job-attribute")
+        val scope = ActionScopeFactory.forPlayer(player, null, 0, emptyMap(), null, "job-attribute", job = job)
         for (entry in expressions) {
             val value = AttributeExpressions.evaluate(entry.value, scope)
             if (value != null) {

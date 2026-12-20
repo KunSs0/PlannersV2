@@ -9,9 +9,12 @@ package com.gitee.planners.module.action.query
  * @property sender 施法者；可为 Player、LivingEntity、Location 或 null。
  * @property target 当前目标；与 [sender] 同构，由目标器解析结果决定。
  * @property skill 技能定义；用于读取标识、名称与本次已计算的变量。
+ * @property job 职业定义；用于读取职业标识、名称与职业变量。
  * @property profile 玩家档案；非玩家施法时为 null。
  * @property variables 本次技能已计算的变量快照。
  * @property skillFieldReader 技能字段读取器，参数为技能对象与字段名。
+ * @property jobFieldReader 职业字段读取器，参数为职业对象与字段名。
+ * @property jobVariableReader 职业变量读取器，参数为变量名。
  * @property profileFieldReader 档案字段读取器，参数为档案对象与字段名。
  * @property dataReader 共享标记读取器，参数为完整 key。
  * @property attrReader 战斗属性读取器，参数为属性键。
@@ -28,9 +31,12 @@ class QueryScope(
     val caster: Any? = sender,
     val target: Any? = null,
     val skill: Any? = null,
+    val job: Any? = null,
     val profile: Any? = null,
     val variables: Map<String, Any?> = emptyMap(),
     val skillFieldReader: (Any, String) -> Any? = { _, _ -> null },
+    val jobFieldReader: (Any, String) -> Any? = { _, _ -> null },
+    val jobVariableReader: (String) -> Any? = { null },
     val profileFieldReader: (Any, String) -> Any? = { _, _ -> null },
     val dataReader: (String) -> Any? = { null },
     val attrReader: (String) -> Double? = { null },
@@ -59,9 +65,12 @@ class QueryScope(
             caster = caster,
             target = newTarget,
             skill = skill,
+            job = job,
             profile = profile,
             variables = variables,
             skillFieldReader = skillFieldReader,
+            jobFieldReader = jobFieldReader,
+            jobVariableReader = jobVariableReader,
             profileFieldReader = profileFieldReader,
             dataReader = dataReader,
             attrReader = attrReader,
@@ -96,9 +105,12 @@ class QueryScope(
             caster = caster,
             target = target,
             skill = skill,
+            job = job,
             profile = profile,
             variables = merged,
             skillFieldReader = skillFieldReader,
+            jobFieldReader = jobFieldReader,
+            jobVariableReader = jobVariableReader,
             profileFieldReader = profileFieldReader,
             dataReader = dataReader,
             attrReader = attrReader,
@@ -130,9 +142,12 @@ class QueryScope(
             caster = caster,
             target = target,
             skill = skill,
+            job = job,
             profile = profile,
             variables = variables,
             skillFieldReader = skillFieldReader,
+            jobFieldReader = jobFieldReader,
+            jobVariableReader = jobVariableReader,
             profileFieldReader = profileFieldReader,
             dataReader = dataReader,
             attrReader = attrReader,
@@ -162,9 +177,12 @@ class QueryScope(
             caster = caster,
             target = target,
             skill = skill,
+            job = job,
             profile = profile,
             variables = variables,
             skillFieldReader = skillFieldReader,
+            jobFieldReader = jobFieldReader,
+            jobVariableReader = jobVariableReader,
             profileFieldReader = profileFieldReader,
             dataReader = dataReader,
             attrReader = attrReader,
@@ -194,9 +212,12 @@ class QueryScope(
             caster = caster,
             target = target,
             skill = skill,
+            job = job,
             profile = profile,
             variables = variables,
             skillFieldReader = skillFieldReader,
+            jobFieldReader = jobFieldReader,
+            jobVariableReader = jobVariableReader,
             profileFieldReader = profileFieldReader,
             dataReader = dataReader,
             attrReader = attrReader,

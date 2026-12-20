@@ -39,6 +39,9 @@ enum class QueryRoot(
     /** 技能自身，可读取元数据与本次已计算的变量。 */
     SKILL("skill"),
 
+    /** 职业自身，可读取标识、名称与职业预设变量。 */
+    JOB("job"),
+
     /** 玩家档案，读取等级、经验与职业。 */
     PROFILE("profile"),
 

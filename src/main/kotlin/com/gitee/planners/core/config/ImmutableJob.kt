@@ -182,7 +182,7 @@ class ImmutableJob(private val config: Configuration) {
      */
     fun displayScope(player: Player): QueryScope {
         val variables = LinkedHashMap<String, Any?>()
-        val scope = ActionScopeFactory.forPlayer(player, null, 0, variables, null, "job:$id:display")
+        val scope = ActionScopeFactory.forPlayer(player, null, 0, variables, null, "job:$id:display", job = this)
         for (entry in immutableVariables) {
             variables[entry.key] = entry.value.evaluate(scope)
         }
