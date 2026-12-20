@@ -119,6 +119,10 @@ class ContinueAfterPickConditionTest {
         assertFalse(hookInvoked)
         assertFalse(preConditionConsumed)
         Mockito.verify(player).sendMessage("目标身上没有可驱散的效果")
+        assertEquals(1, events.size)
+        val denied = events[0] as PlayerSkillCastEvent.Denied
+        assertEquals(TEST_CONDITION_ID, denied.reason)
+        assertEquals("目标身上没有可驱散的效果", denied.rawMessage)
     }
 
     /**
@@ -154,8 +158,11 @@ class ContinueAfterPickConditionTest {
         assertSame(pick, execution.getVariable("pick"))
         assertFalse(hookInvoked)
         assertFalse(preConditionConsumed)
-        assertEquals(1, events.size)
+        assertEquals(2, events.size)
         assertTrue(events[0] is PlayerSkillCastEvent.PreConditionFailed)
+        val denied = events[1] as PlayerSkillCastEvent.Denied
+        assertEquals("test-precondition", denied.reason)
+        assertEquals("资源不足", denied.rawMessage)
         Mockito.verify(player).sendMessage("§c资源不足")
     }
 

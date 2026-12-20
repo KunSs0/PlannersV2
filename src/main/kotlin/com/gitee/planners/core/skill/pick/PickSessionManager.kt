@@ -77,6 +77,31 @@ object PickSessionManager : PickInputReceiver {
         execution: SkillExecutionContext?,
         onConfirmed: (PickResult) -> ExecutableResult,
     ): Boolean {
+        return start(player, skill, sourceKey, execution, {}, onConfirmed)
+    }
+
+    /**
+     * 按本次施法上下文创建一个指向会话，并在指向失败时回调通知外层施放尝试。
+     *
+     * 动态 `pick.range` 会在创建会话前按 [execution] 一次求值，
+     * 传给表现层与服务端校验的始终是带确定数值的 [PickDefinition]。
+     *
+     * @param player 当前施法者。
+     * @param skill 当前玩家技能。
+     * @param sourceKey 触发本次指向的按键标识。
+     * @param execution 本次施法的执行上下文；缺少时按玩家与技能等级构建基础查询上下文。
+     * @param onFailed 指向失败时触发的回调（玩家主动取消、被替换或离线不会触发）。
+     * @param onConfirmed 服务端校验成功后的释放续体。
+     * @return 创建成功时返回 true；未注册运行时创建器时返回 false。
+     */
+    fun start(
+        player: Player,
+        skill: PlayerSkill,
+        sourceKey: String,
+        execution: SkillExecutionContext?,
+        onFailed: (PickFailureReason) -> Unit,
+        onConfirmed: (PickResult) -> ExecutableResult,
+    ): Boolean {
         val rawDefinition = skill.immutable.pick
         if (rawDefinition == null) {
             return false
@@ -84,7 +109,7 @@ object PickSessionManager : PickInputReceiver {
         val presentation = PickPresentationRegistry.getOrNull()
         if (presentation == null) {
             // 只有配置解析、没有运行期会话时必须明确拒绝，不能静默取消让玩家以为按键失效。
-            reportFailure(player, skill, sourceKey, PickFailureReason.NO_PRESENTATION)
+            reportFailure(player, skill, sourceKey, PickFailureReason.NO_PRESENTATION, onFailed)
             return false
         }
         val definition = resolveDefinition(player, skill, rawDefinition, execution)
@@ -94,7 +119,17 @@ object PickSessionManager : PickInputReceiver {
         val filter = PickFilterCompiler.compile(player, skill.immutable, skill.immutable.pickFilterSteps, execution)
         val context = PickContext(sessionId, player, skill, definition, sourceKey, filter)
         val session = PlannersPickSession(context, presentation)
-        val entry = Entry(sessionId, definition.type, sourceKey, skill, player, session, onConfirmed, resolveFallback(definition))
+        val entry = Entry(
+            sessionId = sessionId,
+            type = definition.type,
+            sourceKey = sourceKey,
+            skill = skill,
+            player = player,
+            session = session,
+            onConfirmed = onConfirmed,
+            onFailed = onFailed,
+            fallback = resolveFallback(definition),
+        )
         val previous = sessions.put(player.uniqueId, entry)
         if (previous != null) {
             previous.close(PickCloseReason.REPLACED)
@@ -311,19 +346,27 @@ object PickSessionManager : PickInputReceiver {
             return
         }
         entry.notified = true
-        reportFailure(entry.player, entry.skill, entry.sourceKey, reason)
+        reportFailure(entry.player, entry.skill, entry.sourceKey, reason, entry.onFailed)
     }
 
     /**
-     * 记录并派发一次指向失败事件。
+     * 记录并派发一次指向失败事件，并通知外层施放尝试。
      *
      * @param player 施法者。
      * @param skill 技能。
      * @param sourceKey 本次按键标识。
      * @param reason 失败原因。
+     * @param onFailed 指向失败后的外层回调。
      */
-    private fun reportFailure(player: Player, skill: PlayerSkill, sourceKey: String, reason: PickFailureReason) {
+    private fun reportFailure(
+        player: Player,
+        skill: PlayerSkill,
+        sourceKey: String,
+        reason: PickFailureReason,
+        onFailed: (PickFailureReason) -> Unit,
+    ) {
         PlayerSkillCastEvent.emit(PlayerSkillCastEvent.PickFailed(player, skill, sourceKey, reason))
+        onFailed(reason)
     }
 
     /**
@@ -366,6 +409,7 @@ object PickSessionManager : PickInputReceiver {
         val player: Player,
         val session: PickSession,
         val onConfirmed: (PickResult) -> ExecutableResult,
+        val onFailed: (PickFailureReason) -> Unit,
         /** 本次会话的兜底策略；null 表示未选中目标直接按失败结算。 */
         val fallback: String?,
     ) {

@@ -20,8 +20,10 @@ import com.gitee.planners.core.skill.precondition.builtin.CooldownPreCondition
 import com.gitee.planners.core.skill.precondition.builtin.MagicPointPreCondition
 import com.gitee.planners.core.skilltree.SkillTreeNodeEffectService
 import org.bukkit.entity.Player
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
 object PlannersAPI {
 
@@ -65,19 +67,58 @@ object PlannersAPI {
     }
 
     /**
-     * 上报一次释放前条件失败：先发默认聊天提示，再派发事件给业务补充反馈。
+     * 上报一次释放前条件失败：先发默认聊天提示，再派发 [PlayerSkillCastEvent.PreConditionFailed]
+     * 与统一 [PlayerSkillCastEvent.Denied] 事件。
      *
-     * @param player 玩家
-     * @param skill 技能
-     * @param failure 失败的校验与上下文
+     * @param player 玩家。
+     * @param skill 技能。
+     * @param failure 失败的校验与上下文。
+     * @param attempt 本次施放尝试上下文。
      */
-    private fun reportPreConditionFailure(player: Player, skill: PlayerSkill, failure: CastPreConditionResult.Failure) {
+    private fun reportPreConditionFailure(
+        player: Player,
+        skill: PlayerSkill,
+        failure: CastPreConditionResult.Failure,
+        attempt: CastAttempt,
+    ) {
         var message = failure.condition.hint(player, failure)
-        failure.context.forEach { (key, value) ->
-            message = message.replace("{$key}", value.toString())
+        for (entry in failure.context.entries) {
+            message = message.replace("{${entry.key}}", entry.value.toString())
         }
         player.sendMessage("§c$message")
         PlayerSkillCastEvent.emit(PlayerSkillCastEvent.PreConditionFailed(player, skill, failure))
+        emitDenied(player, skill, attempt, failure.condition.key, message)
+    }
+
+    /**
+     * 派发一次统一的技能释放失败事件；同一次 [CastAttempt] 最多派发一次。
+     *
+     * @param player 施法者。
+     * @param skill 技能。
+     * @param attempt 本次施放尝试上下文。
+     * @param reason 稳定失败原因键。
+     * @param rawMessage 原始拒绝提示文本；无附加消息时为 null。
+     */
+    private fun emitDenied(
+        player: Player,
+        skill: PlayerSkill,
+        attempt: CastAttempt,
+        reason: String,
+        rawMessage: String?,
+    ) {
+        if (!attempt.markDenied()) {
+            return
+        }
+        PlayerSkillCastEvent.emit(
+            PlayerSkillCastEvent.Denied(
+                player = player,
+                skill = skill,
+                castAttemptId = attempt.id,
+                sourceKey = attempt.sourceKey,
+                reason = reason,
+                rawMessage = rawMessage,
+            ),
+        )
     }
 
     /**
@@ -173,38 +214,52 @@ object PlannersAPI {
      * @throws IllegalStateException 非主线程或外部时间Provider缺失时抛出。
      */
     fun cast(player: Player, skill: PlayerSkill, sourceKey: String): ExecutableResult {
+        val attempt = CastAttempt(sourceKey = sourceKey)
         // 等待施法完成期间禁止再次发起技能，避免重复安排资源提交。
         if (SkillCastingSessions.isCasting(player)) {
+            emitDenied(player, skill, attempt, "casting", null)
             return ExecutableResult.cancelledWithEvent()
         }
         if (!Check(player, skill).call()) {
+            emitDenied(player, skill, attempt, "cancelled", null)
             return ExecutableResult.cancelledWithEvent()
         }
         val execution = newExecution(player, skill)
         // 在条件读取最终时间前准备快照，后续延迟和最终校验不会重复应用急速。
         SkillTimingService.prepare(player, execution)
         val sortedConditions = castPreConditions.sortedBy { it.priority }
-        val preFailure = verifyCastConditions(player, skill, execution, sortedConditions)
+        val preFailure = verifyCastConditions(player, skill, execution, sortedConditions, attempt)
         if (preFailure != null) {
             return preFailure
         }
         val pick = skill.immutable.pick
         if (pick != null) {
             if (sourceKey.isEmpty()) {
+                emitDenied(player, skill, attempt, "pick:NO_KEY", null)
                 return ExecutableResult.cancelledWithEvent()
             }
-            val started = PickSessionManager.start(player, skill, sourceKey, execution) { result ->
-                continueAfterPick(player, skill, execution, sortedConditions, result)
+            val started = PickSessionManager.start(
+                player = player,
+                skill = skill,
+                sourceKey = sourceKey,
+                execution = execution,
+                onFailed = { reason ->
+                    emitDenied(player, skill, attempt, "pick:${reason.name}", null)
+                },
+            ) { result ->
+                continueAfterPick(player, skill, execution, sortedConditions, result, attempt)
             }
             if (!started) {
+                emitDenied(player, skill, attempt, "pick:START_FAILED", null)
                 return ExecutableResult.cancelledWithEvent()
             }
             return ExecutableResult.intercepted("pick:${pick.type}")
         }
         if (!PlayerSkillCastEvent.Pre(player, skill).call()) {
+            emitDenied(player, skill, attempt, "cancelled", null)
             return ExecutableResult.cancelledWithEvent()
         }
-        return beginCasting(player, skill, execution, sortedConditions, null)
+        return beginCasting(player, skill, execution, sortedConditions, null, attempt)
     }
 
     /**
@@ -227,17 +282,40 @@ object PlannersAPI {
         sortedConditions: List<CastPreCondition>,
         pick: PickResult,
     ): ExecutableResult {
+        return continueAfterPick(player, skill, execution, sortedConditions, pick, CastAttempt())
+    }
+
+    /**
+     * 携带施放尝试身份的指向确认后续流程。
+     *
+     * @param player 当前施法者。
+     * @param skill 当前玩家技能。
+     * @param execution 已准备变量和时间快照的执行上下文。
+     * @param sortedConditions 已排序的释放前条件。
+     * @param pick 已确认的指向性结果。
+     * @param attempt 本次施放尝试上下文。
+     * @return 最终释放结果。
+     */
+    private fun continueAfterPick(
+        player: Player,
+        skill: PlayerSkill,
+        execution: SkillExecutionContext,
+        sortedConditions: List<CastPreCondition>,
+        pick: PickResult,
+        attempt: CastAttempt,
+    ): ExecutableResult {
         // 指向结果先写入执行上下文，确保依赖目标快照的条件能在动作锁之前拒绝施放。
         execution.context.pick = pick
         execution.setVariable("pick", pick)
-        val failure = verifyCastConditions(player, skill, execution, sortedConditions)
+        val failure = verifyCastConditions(player, skill, execution, sortedConditions, attempt)
         if (failure != null) {
             return failure
         }
         if (!PlayerSkillCastEvent.Pre(player, skill).call()) {
+            emitDenied(player, skill, attempt, "cancelled", null)
             return ExecutableResult.cancelledWithEvent()
         }
-        return beginCasting(player, skill, execution, sortedConditions, pick)
+        return beginCasting(player, skill, execution, sortedConditions, pick, attempt)
     }
 
     /**
@@ -248,22 +326,36 @@ object PlannersAPI {
      * @param execution 已捕获最终时间的执行上下文。
      * @param sortedConditions 已排序的最终资源条件。
      * @param pick 本次指向结果，非指向技能为null。
+     * @param attempt 本次施放尝试上下文。
      * @return 瞬发、等待或Hook接管的释放结果。
      */
-    private fun beginCasting(player: Player, skill: PlayerSkill, execution: SkillExecutionContext, sortedConditions: List<CastPreCondition>, pick: PickResult?): ExecutableResult {
+    private fun beginCasting(
+        player: Player,
+        skill: PlayerSkill,
+        execution: SkillExecutionContext,
+        sortedConditions: List<CastPreCondition>,
+        pick: PickResult?,
+        attempt: CastAttempt,
+    ): ExecutableResult {
         // 不缩短招式动画；施法等待与动画衔接是两个独立阶段。
         val timing = execution.timing
         check(timing != null) { "技能时间尚未准备：${skill.id}" }
-        return SkillCastingSessions.begin(player, timing.castTimeTicks) {
+        var enteredContinuation = false
+        val result = SkillCastingSessions.begin(player, timing.castTimeTicks) {
+            enteredContinuation = true
             if (timing.castTimeTicks > 0) {
                 // 施法等待期间状态可能变化，在进入外部动作 Hook 前先复核一次条件。
-                val failure = verifyCastConditions(player, skill, execution, sortedConditions)
+                val failure = verifyCastConditions(player, skill, execution, sortedConditions, attempt)
                 if (failure != null) {
                     return@begin failure
                 }
             }
-            executeInputHook(player, skill, execution, sortedConditions, pick)
+            executeInputHook(player, skill, execution, sortedConditions, pick, attempt)
         }
+        if (!enteredContinuation && !result.success && result is ExecutableResult.CancelledWithEvent) {
+            emitDenied(player, skill, attempt, "casting", null)
+        }
+        return result
     }
 
     /**
@@ -274,20 +366,38 @@ object PlannersAPI {
      * @param execution 已准备时间的执行上下文。
      * @param sortedConditions 已排序的资源条件。
      * @param pick 本次指向结果。
+     * @param attempt 本次施放尝试上下文。
      * @return Hook拦截结果或最终释放结果。
      */
-    private fun executeInputHook(player: Player, skill: PlayerSkill, execution: SkillExecutionContext, sortedConditions: List<CastPreCondition>, pick: PickResult?): ExecutableResult {
+    private fun executeInputHook(
+        player: Player,
+        skill: PlayerSkill,
+        execution: SkillExecutionContext,
+        sortedConditions: List<CastPreCondition>,
+        pick: PickResult?,
+        attempt: CastAttempt,
+    ): ExecutableResult {
         // 每个释放入口均复用原执行上下文，Hook恢复不重新计算变量和急速。
         val interceptor = skillInputExecHooks.firstOrNull()
         if (interceptor != null) {
             // 施放确认的指向结果随上下文交给 Hook，Hook 直接恢复时据此绑定 `@target` 的目标或落点。
-            val context = SkillInputExec.Context(player, skill, pick) { resumePick ->
-                continueCast(player, skill, execution, sortedConditions, resumePick)
-            }
+            val context = SkillInputExec.Context(
+                player = player,
+                skill = skill,
+                pick = pick,
+                continuation = { resumePick ->
+                    continueCast(player, skill, execution, sortedConditions, resumePick, attempt)
+                },
+                castAttemptId = attempt.id,
+                sourceKey = attempt.sourceKey,
+                onCancel = { reason, rawMessage ->
+                    emitDenied(player, skill, attempt, reason, rawMessage)
+                },
+            )
             interceptor.intercept(context)
             return ExecutableResult.intercepted(interceptor.javaClass.simpleName)
         }
-        return continueCast(player, skill, execution, sortedConditions, pick)
+        return continueCast(player, skill, execution, sortedConditions, pick, attempt)
     }
 
     /**
@@ -298,22 +408,42 @@ object PlannersAPI {
      * @param execution 已准备变量和唯一时间快照的执行上下文。
      * @param sortedConditions 已排序的释放前条件。
      * @param pick 已确认的指向性结果；普通技能为 null。
+     * @param attempt 本次施放尝试上下文。
      * @return 最终释放结果。
      */
-    private fun continueCast(player: Player, skill: PlayerSkill, execution: SkillExecutionContext, sortedConditions: List<CastPreCondition>, pick: PickResult?): ExecutableResult {
+    private fun continueCast(
+        player: Player,
+        skill: PlayerSkill,
+        execution: SkillExecutionContext,
+        sortedConditions: List<CastPreCondition>,
+        pick: PickResult?,
+        attempt: CastAttempt,
+    ): ExecutableResult {
         // 指向结果在最终校验前写入执行上下文：条件可以据此复核目标并在扣费前拒绝。
         if (pick != null) {
             execution.context.pick = pick
             execution.setVariable("pick", pick)
         }
-        val failure = verifyCastConditions(player, skill, execution, sortedConditions)
+        val failure = verifyCastConditions(player, skill, execution, sortedConditions, attempt)
         if (failure != null) {
             return failure
         }
         for (condition in sortedConditions) {
             condition.consume(player, skill, execution)
         }
-        SkillCastConditionRegistry.consume(player, skill, execution, skill.immutable.castConditions)
+        SkillCastConditionRegistry.consume(
+            player = player,
+            skill = skill,
+            execution = execution,
+            configs = skill.immutable.castConditions,
+        ) { conditionId, rawMessage ->
+            val effectiveReason = if (conditionId.isBlank()) {
+                "cast-condition"
+            } else {
+                conditionId
+            }
+            emitDenied(player, skill, attempt, effectiveReason, rawMessage)
+        }
         skill.immutable.execute(execution)
         PlayerSkillCastEvent.Post(player, skill).call()
         return ExecutableResult.successful()
@@ -326,6 +456,7 @@ object PlannersAPI {
      * @param skill 当前玩家技能。
      * @param execution 当前执行上下文。
      * @param sortedConditions 已排序的释放前条件。
+     * @param attempt 本次施放尝试上下文。
      * @return 全部通过时返回 null；任一条件拒绝时返回对应的失败结果。
      */
     private fun verifyCastConditions(
@@ -333,20 +464,47 @@ object PlannersAPI {
         skill: PlayerSkill,
         execution: SkillExecutionContext,
         sortedConditions: List<CastPreCondition>,
+        attempt: CastAttempt,
     ): ExecutableResult? {
-        val castConditionFailure = SkillCastConditionRegistry.verify(player, skill, execution, skill.immutable.castConditions)
+        val castConditionFailure = SkillCastConditionRegistry.verifyDetailed(
+            player,
+            skill,
+            execution,
+            skill.immutable.castConditions,
+        )
         if (castConditionFailure != null) {
-            player.sendMessage(castConditionFailure)
+            player.sendMessage(castConditionFailure.message)
+            emitDenied(player, skill, attempt, castConditionFailure.id, castConditionFailure.message)
             return ExecutableResult.cancelledWithEvent()
         }
         for (condition in sortedConditions) {
             val result = condition.verify(player, skill, execution)
             if (result is CastPreConditionResult.Failure) {
-                reportPreConditionFailure(player, skill, result)
+                reportPreConditionFailure(player, skill, result, attempt)
                 return ExecutableResult.preConditionFailed(result)
             }
         }
         return null
+    }
+
+    /**
+     * 单次技能施放尝试的追踪上下文，用于串联异步阶段的身份、按键与单次失败派发守卫。
+     *
+     * @property id 本次施放尝试的唯一标识。
+     * @property sourceKey 触发本次施放的物理按键标识。
+     */
+    private class CastAttempt(
+        val id: UUID = UUID.randomUUID(),
+        val sourceKey: String = "",
+    ) {
+        private val deniedEmitted = AtomicBoolean(false)
+
+        /**
+         * 标记本次尝试已派发最终失败事件；仅首次调用返回 true。
+         */
+        fun markDenied(): Boolean {
+            return deniedEmitted.compareAndSet(false, true)
+        }
     }
 
     /**

@@ -5,6 +5,7 @@ import com.gitee.planners.core.player.PlayerSkill
 import com.gitee.planners.core.skill.precondition.CastPreConditionResult
 import org.bukkit.entity.Player
 import taboolib.platform.type.BukkitProxyEvent
+import java.util.UUID
 
 /**
  * @Author KunSs
@@ -71,6 +72,29 @@ class PlayerSkillCastEvent {
         val skill: PlayerSkill,
         val sourceKey: String,
         val reason: PickFailureReason,
+    ) : BukkitProxyEvent()
+
+    /**
+     * 一次技能施放最终被拒绝或取消的统一事件。
+     *
+     * 覆盖读条占用、Check/Pre 取消、自定义条件校验或扣费失败、释放前条件失败、
+     * 指向失败以及外部 `SkillInputExecHook` 取消/播放拒绝。同一次施放尝试由 [castAttemptId]
+     * 唯一标识，最终失败时最多派发一次；指向阶段玩家主动取消、被新会话替换或离线不派发。
+     *
+     * @property player 施法者。
+     * @property skill 当前玩家技能。
+     * @property castAttemptId 本次施放尝试的唯一标识。
+     * @property sourceKey 触发本次施放的物理按键标识；非按键触发时为空字符串。
+     * @property reason 稳定失败原因键（如 `mp`、`stamina`、`cooldown`、`gauge`、`casting`、`cancelled`、`pick:<REASON>`、`playback:<reason>`）。
+     * @property rawMessage 原始提示文本；无附加消息时为 null。
+     */
+    class Denied @JvmOverloads constructor(
+        val player: Player,
+        val skill: PlayerSkill,
+        val castAttemptId: UUID,
+        val sourceKey: String,
+        val reason: String,
+        val rawMessage: String? = null,
     ) : BukkitProxyEvent()
 
     companion object {

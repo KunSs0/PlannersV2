@@ -4,6 +4,7 @@ import com.gitee.planners.api.pick.PickResult
 import com.gitee.planners.core.player.PlayerSkill
 import com.gitee.planners.core.skill.ExecutableResult
 import org.bukkit.entity.Player
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -24,13 +25,36 @@ class SkillInputExec private constructor() {
      * @property skill 当前玩家技能。
      * @property pick 本次施放已确认的指向结果；非指向技能为 null。
      * @param continuation 完成Hook后进入最终校验与资源提交的操作。
+     * @property castAttemptId 本次施放尝试的唯一标识。
+     * @property sourceKey 触发本次施放的物理按键标识；非按键触发时为空字符串。
+     * @param onCancel 外部 Hook 取消本次释放时的回调，入参为稳定原因键与可选原始消息。
      */
     class Context(
         val player: Player,
         val skill: PlayerSkill,
         val pick: PickResult?,
-        private val continuation: (PickResult?) -> ExecutableResult
+        val castAttemptId: UUID,
+        val sourceKey: String,
+        private val onCancel: (String, String?) -> Unit,
+        private val continuation: (PickResult?) -> ExecutableResult,
     ) {
+        /**
+         * 兼容旧版 4 参构造，自动生成 [castAttemptId] 并使用空按键与空取消回调。
+         */
+        constructor(
+            player: Player,
+            skill: PlayerSkill,
+            pick: PickResult?,
+            continuation: (PickResult?) -> ExecutableResult,
+        ) : this(
+            player = player,
+            skill = skill,
+            pick = pick,
+            castAttemptId = UUID.randomUUID(),
+            sourceKey = "",
+            onCancel = { _, _ -> },
+            continuation = continuation,
+        )
         private val resumed = AtomicBoolean(false)
 
         /**
@@ -64,13 +88,37 @@ class SkillInputExec private constructor() {
         }
 
         /**
-         * 放弃本次释放，不再执行最终校验、资源提交和技能脚本。
+         * 放弃本次释放并上报失败原因，不再执行最终校验、资源提交和技能脚本。
+         *
+         * 与 [resume] 共享同一个一次性标记；两者只能有一个生效。
+         *
+         * @param reason 稳定失败原因键（如 `playback:client-rejected`）；空白时回退为 `hook-cancelled`。
+         * @param rawMessage 可选原始提示文本。
+         */
+        @JvmOverloads
+        fun cancel(reason: String, rawMessage: String? = null) {
+            // 客户端拒绝或播放请求失效时，不能把未执行的技能继续交给最终提交链。
+            check(resumed.compareAndSet(false, true)) { "同一次技能释放只能恢复或取消一次。" }
+            val normalized = reason.trim()
+            val effectiveReason = if (normalized.isEmpty()) {
+                DEFAULT_CANCEL_REASON
+            } else {
+                normalized
+            }
+            onCancel(effectiveReason, rawMessage)
+        }
+
+        /**
+         * 放弃本次释放，默认以 `hook-cancelled` 作为失败原因。
          *
          * 与 [resume] 共享同一个一次性标记；两者只能有一个生效。
          */
         fun cancel() {
-            // 客户端拒绝或播放请求失效时，不能把未执行的技能继续交给最终提交链。
-            check(resumed.compareAndSet(false, true)) { "同一次技能释放只能恢复或取消一次。" }
+            cancel(DEFAULT_CANCEL_REASON, null)
+        }
+
+        companion object {
+            private const val DEFAULT_CANCEL_REASON = "hook-cancelled"
         }
     }
 }
