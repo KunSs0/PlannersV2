@@ -22,6 +22,8 @@ object ForwardTargeter : ActionTargeter {
 
     override val scope = ActionScope.SKILL
 
+    override val acceptsEmptyInput = true
+
     override fun validate(arguments: ActionArguments) {
         arguments.require("range")
         arguments.rejectUnknown("range", "search", "safe")

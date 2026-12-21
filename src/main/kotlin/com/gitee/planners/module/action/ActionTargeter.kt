@@ -42,6 +42,20 @@ interface ActionTargeter {
         }
 
     /**
+     * 上游容器为空时是否仍应执行本目标器。
+     *
+     * 默认为 false：纯过滤、排序与截断在空容器上没有意义，运行时可直接跳过；
+     * 增补型目标器（如 `@include-self`）与独立源目标器（如 `@range`、`@sector`、`@rect`）
+     * 可从空容器产出新目标，应覆写为 true。
+     *
+     * @return 接受空容器输入时返回 true。
+     */
+    val acceptsEmptyInput: Boolean
+        get() {
+            return false
+        }
+
+    /**
      * 加载期参数校验。
      *
      * @param arguments 目标器参数。

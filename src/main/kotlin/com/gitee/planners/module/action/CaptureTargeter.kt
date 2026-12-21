@@ -17,6 +17,8 @@ object CaptureTargeter : ActionTargeter {
 
     override val scope = ActionScope.SKILL
 
+    override val acceptsEmptyInput = true
+
     override fun validate(arguments: ActionArguments) {
         arguments.require("id")
         arguments.rejectUnknown("id")

@@ -39,6 +39,8 @@ object BuiltinTargeters {
 
         override val aliases = listOf("sender", "self")
 
+        override val acceptsEmptyInput = true
+
         override fun resolve(scope: QueryScope, arguments: ActionArguments, input: List<ActionTarget>): List<ActionTarget> {
             val target = toTarget(scope.caster ?: scope.sender)
             if (target == null) {
@@ -55,6 +57,8 @@ object BuiltinTargeters {
         override val id = "sender.loc"
 
         override val aliases = listOf("sender.loc", "self.loc")
+
+        override val acceptsEmptyInput = true
 
         override fun resolve(scope: QueryScope, arguments: ActionArguments, input: List<ActionTarget>): List<ActionTarget> {
             val location = locationOf(scope.caster ?: scope.sender)
@@ -82,6 +86,8 @@ object BuiltinTargeters {
 
         override val payloadKey = "target"
 
+        override val acceptsEmptyInput = true
+
         override fun resolve(scope: QueryScope, arguments: ActionArguments, input: List<ActionTarget>): List<ActionTarget> {
             val bound = toTarget(scope.target)
             if (bound != null) {
@@ -103,9 +109,11 @@ object BuiltinTargeters {
 
         override val scope = ActionScope.SKILL
 
+        override val acceptsEmptyInput = true
+
         override fun validate(arguments: ActionArguments) {
             arguments.require("radius")
-            arguments.rejectUnknown("radius", "height", "mode")
+            arguments.rejectUnknown("radius", "height", "mode", "include-self")
         }
 
         override fun resolve(scope: QueryScope, arguments: ActionArguments, input: List<ActionTarget>): List<ActionTarget> {
@@ -127,8 +135,15 @@ object BuiltinTargeters {
                 return emptyList()
             }
             val source = selfOf(scope)
+            // 显式开启 include-self 时不排除施法者，由几何与遮挡判定决定施法者是否在范围内。
+            val includeSelf = arguments.boolean(scope, "include-self") ?: false
+            val excluded = if (includeSelf) {
+                null
+            } else {
+                source
+            }
             val finder = RangeNearestEntityFinder(origin, radius, height, emptyList())
-            finder.samples = collectLiving(world, finder.samplingBounds(), source)
+            finder.samples = collectLiving(world, finder.samplingBounds(), excluded)
             // 调试开关开启时先画判定范围：即使没有任何命中也能看到当前选区。
             SelectorDebug.drawRange(scope.sender, finder)
             val found = ArrayList<ActionTarget>()
@@ -150,11 +165,13 @@ object BuiltinTargeters {
 
         override val scope = ActionScope.SKILL
 
+        override val acceptsEmptyInput = true
+
         override fun validate(arguments: ActionArguments) {
             arguments.require("radius")
             arguments.require("angle")
             arguments.rejectUnknown(
-                "radius", "angle", "yaw", "offsetX", "offsetY", "offsetZ", "mode",
+                "radius", "angle", "yaw", "offsetX", "offsetY", "offsetZ", "mode", "include-self",
             )
         }
 
@@ -179,8 +196,15 @@ object BuiltinTargeters {
             val offsetZ = arguments.number(scope, "offsetZ") ?: 0.0
             val directionYaw = resolveYaw(source, yawOverride, origin)
             val center = offsetCenter(origin, directionYaw, offsetX, offsetY, offsetZ)
+            // 显式开启 include-self 时保留施法者参与扇形判定，默认排除自身。
+            val includeSelf = arguments.boolean(scope, "include-self") ?: false
+            val excluded = if (includeSelf) {
+                null
+            } else {
+                source
+            }
             val finder = SectorNearestEntityFinder(center, angle, radius, directionYaw, emptyList())
-            finder.samples = collectLiving(world, finder.samplingBounds(), source)
+            finder.samples = collectLiving(world, finder.samplingBounds(), excluded)
             // 调试开关开启时先画判定范围：即使没有任何命中也能看到当前选区。
             SelectorDebug.drawSector(scope.sender, finder)
             val found = ArrayList<ActionTarget>()
@@ -203,11 +227,15 @@ object BuiltinTargeters {
 
         override val scope = ActionScope.SKILL
 
+        override val acceptsEmptyInput = true
+
         override fun validate(arguments: ActionArguments) {
             arguments.require("width")
             arguments.require("height")
             arguments.require("length")
-            arguments.rejectUnknown("width", "height", "length", "offsetX", "offsetY", "offsetZ", "mode")
+            arguments.rejectUnknown(
+                "width", "height", "length", "offsetX", "offsetY", "offsetZ", "mode", "include-self",
+            )
         }
 
         override fun resolve(scope: QueryScope, arguments: ActionArguments, input: List<ActionTarget>): List<ActionTarget> {
@@ -230,6 +258,13 @@ object BuiltinTargeters {
             val offsetY = arguments.number(scope, "offsetY") ?: 0.0
             val offsetZ = arguments.number(scope, "offsetZ") ?: 0.0
             val directionYaw = resolveYaw(source, null, origin)
+            // 显式开启 include-self 时保留施法者参与矩形判定，默认排除自身。
+            val includeSelf = arguments.boolean(scope, "include-self") ?: false
+            val excluded = if (includeSelf) {
+                null
+            } else {
+                source
+            }
             val finder = RectNearestEntityFinder(
                 origin,
                 width,
@@ -241,7 +276,7 @@ object BuiltinTargeters {
                 offsetZ,
                 emptyList(),
             )
-            finder.samples = collectLiving(world, finder.samplingBounds(), source)
+            finder.samples = collectLiving(world, finder.samplingBounds(), excluded)
             // 调试开关开启时先画判定范围：即使没有任何命中也能看到当前选区。
             SelectorDebug.drawRect(scope.sender, finder)
             val matched = finder.request()
@@ -264,6 +299,8 @@ object BuiltinTargeters {
 
         override val scope = ActionScope.SKILL
 
+        override val acceptsEmptyInput = true
+
         override fun validate(arguments: ActionArguments) {
             arguments.rejectUnknown("yaw")
         }
@@ -283,6 +320,8 @@ object BuiltinTargeters {
         override val id = "target.finder"
 
         override val aliases = listOf("target.finder")
+
+        override val acceptsEmptyInput = true
 
         override fun validate(arguments: ActionArguments) {
             arguments.require("id")
@@ -315,6 +354,8 @@ object BuiltinTargeters {
         override val aliases = listOf("crosshair")
 
         override val scope = ActionScope.SKILL
+
+        override val acceptsEmptyInput = true
 
         override fun validate(arguments: ActionArguments) {
             arguments.require("range")
@@ -576,20 +617,23 @@ object BuiltinTargeters {
 
         override val scope = ActionScope.SKILL
 
+        override val acceptsEmptyInput = true
+
         override fun resolve(scope: QueryScope, arguments: ActionArguments, input: List<ActionTarget>): List<ActionTarget> {
             val self = toTarget(scope.sender)
             if (self == null) {
                 return input
             }
             val result = ArrayList<ActionTarget>(input)
+            val sender = scope.sender
+            val senderId = if (sender is LivingEntity) {
+                sender.uniqueId
+            } else {
+                null
+            }
             for (target in input) {
-                if (target.bukkitEntity() != null && target.bukkitEntity()!!.uniqueId == scope.sender.let { sender ->
-                        if (sender is LivingEntity) {
-                            sender.uniqueId
-                        } else {
-                            null
-                        }
-                    }) {
+                val existing = target.bukkitEntity()
+                if (existing != null && senderId != null && existing.uniqueId == senderId) {
                     return result
                 }
             }
@@ -753,6 +797,8 @@ object BuiltinTargeters {
 
         override val aliases = listOf("online-players")
 
+        override val acceptsEmptyInput = true
+
         override fun validate(arguments: ActionArguments) {
             arguments.rejectUnknown("exclude-self")
         }
@@ -788,6 +834,8 @@ object BuiltinTargeters {
 
         override val payloadKey = "attacker"
 
+        override val acceptsEmptyInput = true
+
         override fun resolve(scope: QueryScope, arguments: ActionArguments, input: List<ActionTarget>): List<ActionTarget> {
             return payloadTarget(scope, payloadKey)
         }
@@ -805,6 +853,8 @@ object BuiltinTargeters {
         override val aliases = listOf("defender")
 
         override val payloadKey = "defender"
+
+        override val acceptsEmptyInput = true
 
         override fun resolve(scope: QueryScope, arguments: ActionArguments, input: List<ActionTarget>): List<ActionTarget> {
             return payloadTarget(scope, payloadKey)
@@ -1000,19 +1050,19 @@ object BuiltinTargeters {
     }
 
     /**
-     * 按取样包围盒收集候选生物，并排除施法者自身。
+     * 按取样包围盒收集候选生物，按需排除指定实体。
      *
      * 交给宿主按 AABB 相交过滤，避免把大范围内的掉落物、箭矢、盔甲架等非生物对象
      * 全部装进列表后再丢弃。
      *
      * @param world 世界。
      * @param bounds 取样包围盒。
-     * @param source 施法者。
+     * @param excluded 需要排除的实体（通常为施法者自身）；传 null 时保留全部生物。
      * @return 生物列表。
      */
-    private fun collectLiving(world: org.bukkit.World, bounds: BoundingBox, source: LivingEntity?): List<LivingEntity> {
+    private fun collectLiving(world: org.bukkit.World, bounds: BoundingBox, excluded: LivingEntity?): List<LivingEntity> {
         val predicate = Predicate<Entity> { candidate ->
-            candidate is LivingEntity && (source == null || candidate.uniqueId != source.uniqueId)
+            candidate is LivingEntity && (excluded == null || candidate.uniqueId != excluded.uniqueId)
         }
         val candidates = world.getNearbyEntities(bounds, predicate)
         val result = ArrayList<LivingEntity>(candidates.size)

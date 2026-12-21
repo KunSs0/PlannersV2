@@ -20,6 +20,8 @@ object UuidTargets : ActionTargeter {
 
     override val scope = ActionScope.SKILL
 
+    override val acceptsEmptyInput = true
+
     override fun validate(arguments: ActionArguments) {
         arguments.require("value")
         arguments.rejectUnknown("value")

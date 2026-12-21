@@ -364,11 +364,13 @@ object ActionRunner {
             return defaultTargets(scope)
         }
         var container: List<ActionTarget> = emptyList()
-        for (step in line.targeters) {
-            container = step.apply(scope, container)
-            if (container.isEmpty()) {
-                return emptyList()
+        for (index in line.targeters.indices) {
+            val step = line.targeters[index]
+            // 中间步骤产出空容器时不直接短路整条链：纯过滤/排序跳过，但允许 @include-self 或 mode=add 等步骤继续增补。
+            if (index > 0 && container.isEmpty() && !step.targeter.acceptsEmptyInput) {
+                continue
             }
+            container = step.apply(scope, container)
         }
         return container
     }
