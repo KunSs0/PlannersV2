@@ -2,72 +2,145 @@ package com.gitee.planners.module.compat.faction
 
 import org.bukkit.Bukkit
 import org.bukkit.entity.LivingEntity
+import taboolib.common.LifeCycle
+import taboolib.common.platform.Awake
+import java.util.Collections
 
 /**
  * 实体友方判定策略。
  *
- * `@enemy` / `@ally` 以及后续需要"两个实体是否同阵营"的功能统一读这里。
- * 未注册时使用 [DefaultEntityFriendlyPolicy]，判定逻辑始终由 Planners 执行，
- * 外部插件只提供策略实现，与 `AttributeDriver` 同构：
- * 唯一所有者、主线程注册、同一实例重复注册幂等、非当前所有者注销无影响。
+ * `@enemy` / `@ally` 以及需要判定「两个实体是否互为友方」的模块统一读取这里。
+ * 采用多提供者注册模型：实体自身恒为友方（[DefaultEntityFriendlyPolicy] 基线）；
+ * 其余世界 PvP（[WorldPvpFriendlyPolicy]）、队伍、阵营等各自作为独立提供者注册，
+ * 互不覆盖；判定时任一已启用提供者返回 true 即视为友方。
  */
 interface EntityFriendlyPolicy {
 
     companion object {
 
         @Volatile
-        private var instance: EntityFriendlyPolicy = DefaultEntityFriendlyPolicy
+        private var registered: List<EntityFriendlyPolicy> = emptyList()
 
         /**
-         * 注册策略，未注册时由默认策略兜底。
+         * 主线程校验函数。
          *
-         * @param policy 已启用的策略实现。
+         * 生产实现调用 `Bukkit.isPrimaryThread()`；单测可替换为可控开关，避免依赖 Bukkit 运行期。
+         */
+        @Volatile
+        internal var primaryThreadChecker: () -> Boolean = { Bukkit.isPrimaryThread() }
+
+        /**
+         * 注册一个友方判定提供者。
+         *
+         * 必须在 Bukkit 主线程执行；同一实例重复注册幂等，多个不同提供者可同时共存。
+         *
+         * @param policy 已启用的策略提供者。
          */
         @Synchronized
         fun register(policy: EntityFriendlyPolicy) {
-            check(Bukkit.isPrimaryThread()) { "实体友方策略注册必须在 Bukkit 主线程执行" }
+            check(primaryThreadChecker()) { "实体友方策略注册必须在 Bukkit 主线程执行" }
             check(policy.checkEnable()) { "实体友方策略未启用: ${policy.javaClass.name}" }
-            val previous = instance
-            check(previous === DefaultEntityFriendlyPolicy || previous === policy) {
-                "实体友方策略已注册: ${previous.javaClass.name}，不能覆盖为 ${policy.javaClass.name}"
-            }
-            if (previous === policy) {
+            if (policy === DefaultEntityFriendlyPolicy) {
                 return
             }
-            instance = policy
+            for (existing in registered) {
+                if (existing === policy) {
+                    return
+                }
+            }
+            val updated = ArrayList<EntityFriendlyPolicy>(registered.size + 1)
+            updated.addAll(registered)
+            updated.add(policy)
+            registered = Collections.unmodifiableList(updated)
         }
 
         /**
-         * 仅允许当前策略注销；注销后回到默认策略。
+         * 按实例引用注销提供者；未注册时无副作用，不影响其他提供者。
          *
-         * @param policy 需要注销的所有者实例。
+         * @param policy 需要注销的策略提供者实例。
          */
         @Synchronized
         fun unregister(policy: EntityFriendlyPolicy) {
-            if (instance !== policy) {
+            var found = false
+            for (existing in registered) {
+                if (existing === policy) {
+                    found = true
+                    break
+                }
+            }
+            if (!found) {
                 return
             }
-            instance = DefaultEntityFriendlyPolicy
+            val updated = ArrayList<EntityFriendlyPolicy>(registered.size - 1)
+            for (existing in registered) {
+                if (existing !== policy) {
+                    updated.add(existing)
+                }
+            }
+            registered = Collections.unmodifiableList(updated)
         }
 
         /**
-         * 当前生效策略；未注册时返回默认策略，调用方无需判空。
+         * 返回当前已注册的全部策略提供者快照（不含始终生效的 [DefaultEntityFriendlyPolicy] 基线）。
          *
-         * @return 生效中的策略实例。
+         * @return 不可变提供者列表快照。
          */
-        fun current(): EntityFriendlyPolicy {
-            return instance
+        fun providers(): List<EntityFriendlyPolicy> {
+            return registered
         }
 
         /**
          * 判断两个实体是否互为友方。
+         *
+         * 先应用 [DefaultEntityFriendlyPolicy]（同实体自身恒为友方），再依次询问已注册提供者，
+         * 任一已启用提供者返回 true 即视为友方。
          *
          * @param source 判定发起方。
          * @param target 被判定方。
          * @return 互为友方时返回 true。
          */
         fun isFriendly(source: LivingEntity, target: LivingEntity): Boolean {
-            return instance.isFriendly(source, target)
+            if (DefaultEntityFriendlyPolicy.isFriendly(source, target)) {
+                return true
+            }
+            val snapshot = registered
+            for (provider in snapshot) {
+                if (!provider.checkEnable()) {
+                    continue
+                }
+                if (provider.isFriendly(source, target)) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /**
+         * 插件启用时注册内置的世界 PvP 友方策略提供者。
+         */
+        @JvmStatic
+        @Awake(LifeCycle.ENABLE)
+        fun init() {
+            if (WorldPvpFriendlyPolicy.checkEnable()) {
+                register(WorldPvpFriendlyPolicy)
+            }
+        }
+
+        /**
+         * 插件卸载时注销内置的世界 PvP 友方策略提供者。
+         */
+        @JvmStatic
+        @Awake(LifeCycle.DISABLE)
+        fun shutdown() {
+            unregister(WorldPvpFriendlyPolicy)
+        }
+
+        /**
+         * 清空全部已注册提供者，仅用于单元测试隔离。
+         */
+        @Synchronized
+        internal fun clearForTest() {
+            registered = emptyList()
         }
     }
 
