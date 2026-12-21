@@ -22,6 +22,18 @@ object ActionRunner {
     private const val MAX_DEPTH = 16
 
     /**
+     * 系统无施法者入口为玩家目标构造子作用域的工厂。
+     *
+     * 生产实现委托给 [ActionScopeFactory.forSpecWithVariables]；单测可替换为纯内存工厂，
+     * 避免无宿主环境下触发 TabooLib 与全局技能注册表初始化。
+     */
+    @Volatile
+    internal var playerScopeFactory: (ActionSpec, Player, Map<String, Any?>, Any?) -> QueryScope =
+        { spec, player, payload, caster ->
+            ActionScopeFactory.forSpecWithVariables(spec, player, payload, caster)
+        }
+
+    /**
      * 执行一个命名流程。
      *
      * @param spec 所属 Action 结构。
@@ -256,12 +268,19 @@ object ActionRunner {
                 runFlow(spec, flowId, scope.withTarget(location), depth + 1)
                 continue
             }
-            if (entity is Player) {
-                // 玩家目标：重算该玩家的技能等级与变量，子流程里 <skill.*> 即此人的值。
-                val child = ActionScopeFactory.forSpecWithVariables(spec, entity, scope.payload, scope.caster)
+            if (entity is Player && scope.sender == null) {
+                // 系统无施法者入口（如 pl.ontimer + @online-players）：按目标玩家重算技能等级与变量，并绑定当前目标。
+                val childCaster = if (scope.caster == null) {
+                    entity
+                } else {
+                    scope.caster
+                }
+                val child = playerScopeFactory(spec, entity, scope.payload, childCaster)
+                    .withTarget(entity)
                 runFlow(spec, flowId, child, depth + 1)
                 continue
             }
+            // 已有施法者的上下文：保留调用方 sender、variables、area 与缓存，仅将当前目标切换为该实体。
             runFlow(spec, flowId, scope.withTarget(entity), depth + 1)
         }
         return LineOutcome.EXECUTED

@@ -24,14 +24,19 @@ object AreaScopes {
         if (center == null) {
             return null
         }
+        // 透传职业与全部变量读取器；onceKeys / targetCache / finderCache 按次新建，避免跨 tick 残留。
         return QueryScope(
             sender = captured.sender,
             caster = captured.caster,
             target = center,
             skill = captured.skill,
+            job = captured.job,
             profile = captured.profile,
             variables = captured.variables,
             skillFieldReader = captured.skillFieldReader,
+            skillVariableReader = captured.skillVariableReader,
+            jobFieldReader = captured.jobFieldReader,
+            jobVariableReader = captured.jobVariableReader,
             profileFieldReader = captured.profileFieldReader,
             dataReader = captured.dataReader,
             attrReader = captured.attrReader,
@@ -68,14 +73,19 @@ object AreaScopes {
         variables["attacker"] = attacker
         variables["damage"] = damage
         variables["cause"] = cause
+        // 透传职业与全部变量读取器；onceKeys / targetCache / finderCache 按次新建，避免跨次受伤误复用。
         return QueryScope(
             sender = captured.sender,
             caster = captured.caster,
             target = victim,
             skill = captured.skill,
+            job = captured.job,
             profile = captured.profile,
             variables = variables,
             skillFieldReader = captured.skillFieldReader,
+            skillVariableReader = captured.skillVariableReader,
+            jobFieldReader = captured.jobFieldReader,
+            jobVariableReader = captured.jobVariableReader,
             profileFieldReader = captured.profileFieldReader,
             dataReader = captured.dataReader,
             attrReader = captured.attrReader,
