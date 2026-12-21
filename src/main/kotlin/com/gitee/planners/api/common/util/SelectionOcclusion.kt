@@ -11,11 +11,11 @@ import org.bukkit.util.Vector
 /**
  * 选区遮挡判定。
  *
- * 选区不允许穿过实心方块捕获目标：从选区原点向目标碰撞箱最近点投射一条射线，遇到第一个
- * 不属于白名单的方块即视为被遮挡。白名单方块（例如栅栏）会按自身碰撞形状求出出口后继续
- * 推进，因此“连续多道栅栏”可以通过、“栅栏后还有石墙”仍然被挡。
+ * 选区默认不允许穿过实心方块捕获目标：从选区原点向目标碰撞箱垂直多点（夹取点、中心与中上部）
+ * 依次投射射线，任一射线通视即视为未被遮挡；遇白名单方块（例如栅栏）会按自身碰撞形状求出出口后
+ * 继续推进，因此“连续多道栅栏”可以通过、“栅栏后还有石墙”仍然被挡。
  *
- * 白名单来自服务端配置，属系统级规则；本对象不提供每技能开关，也不缓存世界状态。
+ * 白名单来自服务端配置，是否启用遮挡判定由具体查找器控制（如地面法阵可显式传 `occlusion=false`）。
  */
 object SelectionOcclusion {
 
@@ -27,6 +27,9 @@ object SelectionOcclusion {
 
     /** 单条视线最多穿过的白名单方块数，超出按遮挡处理。 */
     private const val MAX_PASS = 32
+
+    /** 目标碰撞箱中上部采样高度比例，避免贴地射线被 1 格台阶或半砖误截断。 */
+    private const val UPPER_SAMPLE_RATIO = 0.75
 
     /**
      * 当前生效的穿透白名单；由配置加载写入。
@@ -47,6 +50,9 @@ object SelectionOcclusion {
     /**
      * 判断选区能否看到目标。
      *
+     * 对目标碰撞箱的夹取点、中心高度与中上部高度依次检测，任一通视即返回 true，
+     * 防止低 1 格贴地圆心仅瞄目标脚底 `minY` 而被台阶或半砖误挡；完整实心墙体仍会挡住全部采样点。
+     *
      * @param world 目标所在世界。
      * @param from 选区原点（已抬到判定高度）。
      * @param target 目标碰撞箱。
@@ -58,8 +64,44 @@ object SelectionOcclusion {
             return true
         }
         val targetX = clamp(from.x, target.minX, target.maxX)
-        val targetY = clamp(from.y, target.minY, target.maxY)
         val targetZ = clamp(from.z, target.minZ, target.maxZ)
+        val clampedY = clamp(from.y, target.minY, target.maxY)
+        val centerY = (target.minY + target.maxY) * 0.5
+        val upperY = target.minY + (target.maxY - target.minY) * UPPER_SAMPLE_RATIO
+        // 依次探测夹取点、中心与中上部，跳过与前点重合的高度，任一通视即放行。
+        if (isSegmentClear(world, from, targetX, clampedY, targetZ)) {
+            return true
+        }
+        if (Math.abs(centerY - clampedY) > MIN_DISTANCE) {
+            if (isSegmentClear(world, from, targetX, centerY, targetZ)) {
+                return true
+            }
+        }
+        if (Math.abs(upperY - clampedY) > MIN_DISTANCE && Math.abs(upperY - centerY) > MIN_DISTANCE) {
+            if (isSegmentClear(world, from, targetX, upperY, targetZ)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * 判断起点到单个目标采样点之间的线段是否未被非白名单方块遮挡。
+     *
+     * @param world 目标所在世界。
+     * @param from 射线起点。
+     * @param targetX 目标采样点 X。
+     * @param targetY 目标采样点 Y。
+     * @param targetZ 目标采样点 Z。
+     * @return 线段通视时返回 true。
+     */
+    private fun isSegmentClear(
+        world: World,
+        from: Location,
+        targetX: Double,
+        targetY: Double,
+        targetZ: Double,
+    ): Boolean {
         var startX = from.x
         var startY = from.y
         var startZ = from.z

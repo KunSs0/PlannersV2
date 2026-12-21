@@ -14,6 +14,13 @@ import org.bukkit.util.BoundingBox
 abstract class NearestEntityFinder(val origin: Location, var samples: List<Entity>) {
 
     /**
+     * 是否启用实心方块遮挡检测。
+     *
+     * 默认开启以保持防穿墙语义；地面法阵或光环类选区可显式设为 false，仅按几何形状判定。
+     */
+    var occlusion: Boolean = true
+
+    /**
      * 直接给定候选实体的构造入口。
      *
      * @param origin 选区原点。
@@ -24,21 +31,29 @@ abstract class NearestEntityFinder(val origin: Location, var samples: List<Entit
     /**
      * 执行筛选。
      *
-     * @return 落在选区内且未被遮挡的实体。
+     * @return 落在选区内且满足遮挡规则的实体。
      */
     fun request(): List<Entity> {
         val result = ArrayList<Entity>(samples.size)
         if (samples.isEmpty()) {
             return result
         }
-        val rayOrigin = occlusionOrigin()
-        val world = rayOrigin.world
+        val rayOrigin = if (occlusion) {
+            occlusionOrigin()
+        } else {
+            null
+        }
+        val world = if (rayOrigin == null) {
+            null
+        } else {
+            rayOrigin.world
+        }
         for (entity in samples) {
             val box = getBoundingBox(entity)
             if (!touches(box)) {
                 continue
             }
-            if (!SelectionOcclusion.isClear(world, rayOrigin, box)) {
+            if (rayOrigin != null && !SelectionOcclusion.isClear(world, rayOrigin, box)) {
                 continue
             }
             result.add(entity)

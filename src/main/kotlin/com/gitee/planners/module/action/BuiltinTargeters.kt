@@ -113,7 +113,7 @@ object BuiltinTargeters {
 
         override fun validate(arguments: ActionArguments) {
             arguments.require("radius")
-            arguments.rejectUnknown("radius", "height", "mode", "include-self")
+            arguments.rejectUnknown("radius", "height", "offsetY", "mode", "include-self", "occlusion")
         }
 
         override fun resolve(scope: QueryScope, arguments: ActionArguments, input: List<ActionTarget>): List<ActionTarget> {
@@ -134,15 +134,23 @@ object BuiltinTargeters {
             if (world == null) {
                 return emptyList()
             }
+            val offsetY = arguments.number(scope, "offsetY") ?: 0.0
+            val center = if (offsetY == 0.0) {
+                origin
+            } else {
+                origin.clone().add(0.0, offsetY, 0.0)
+            }
             val source = selfOf(scope)
             // 显式开启 include-self 时不排除施法者，由几何与遮挡判定决定施法者是否在范围内。
             val includeSelf = arguments.boolean(scope, "include-self") ?: false
+            val occlusion = arguments.boolean(scope, "occlusion") ?: true
             val excluded = if (includeSelf) {
                 null
             } else {
                 source
             }
-            val finder = RangeNearestEntityFinder(origin, radius, height, emptyList())
+            val finder = RangeNearestEntityFinder(center, radius, height, emptyList())
+            finder.occlusion = occlusion
             finder.samples = collectLiving(world, finder.samplingBounds(), excluded)
             // 调试开关开启时先画判定范围：即使没有任何命中也能看到当前选区。
             SelectorDebug.drawRange(scope.sender, finder)
@@ -171,7 +179,7 @@ object BuiltinTargeters {
             arguments.require("radius")
             arguments.require("angle")
             arguments.rejectUnknown(
-                "radius", "angle", "yaw", "offsetX", "offsetY", "offsetZ", "mode", "include-self",
+                "radius", "angle", "yaw", "offsetX", "offsetY", "offsetZ", "mode", "include-self", "occlusion",
             )
         }
 
@@ -198,12 +206,14 @@ object BuiltinTargeters {
             val center = offsetCenter(origin, directionYaw, offsetX, offsetY, offsetZ)
             // 显式开启 include-self 时保留施法者参与扇形判定，默认排除自身。
             val includeSelf = arguments.boolean(scope, "include-self") ?: false
+            val occlusion = arguments.boolean(scope, "occlusion") ?: true
             val excluded = if (includeSelf) {
                 null
             } else {
                 source
             }
             val finder = SectorNearestEntityFinder(center, angle, radius, directionYaw, emptyList())
+            finder.occlusion = occlusion
             finder.samples = collectLiving(world, finder.samplingBounds(), excluded)
             // 调试开关开启时先画判定范围：即使没有任何命中也能看到当前选区。
             SelectorDebug.drawSector(scope.sender, finder)
@@ -234,7 +244,7 @@ object BuiltinTargeters {
             arguments.require("height")
             arguments.require("length")
             arguments.rejectUnknown(
-                "width", "height", "length", "offsetX", "offsetY", "offsetZ", "mode", "include-self",
+                "width", "height", "length", "offsetX", "offsetY", "offsetZ", "mode", "include-self", "occlusion",
             )
         }
 
@@ -260,6 +270,7 @@ object BuiltinTargeters {
             val directionYaw = resolveYaw(source, null, origin)
             // 显式开启 include-self 时保留施法者参与矩形判定，默认排除自身。
             val includeSelf = arguments.boolean(scope, "include-self") ?: false
+            val occlusion = arguments.boolean(scope, "occlusion") ?: true
             val excluded = if (includeSelf) {
                 null
             } else {
@@ -276,6 +287,7 @@ object BuiltinTargeters {
                 offsetZ,
                 emptyList(),
             )
+            finder.occlusion = occlusion
             finder.samples = collectLiving(world, finder.samplingBounds(), excluded)
             // 调试开关开启时先画判定范围：即使没有任何命中也能看到当前选区。
             SelectorDebug.drawRect(scope.sender, finder)

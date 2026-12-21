@@ -88,6 +88,29 @@ class SelectionOcclusionTest {
         )
     }
 
+    /** 低 1 格贴地原点射向高 1 格台阶上的目标：脚底射线被台阶挡住，但中上部通视时应放行。 */
+    @Test
+    fun shouldSeeTargetOnStepWhenCenterOrUpperIsClear() {
+        val step = block(Material.DIRT, BoundingBox(2.0, 70.0, -1.0, 3.0, 71.0, 1.0))
+        // 模拟第 1 条射线（瞄脚底 minY=71.0）撞到台阶方块，第 2 条射线（瞄中心 centerY=71.7）畅通。
+        val world = worldReturning(hit(step), null)
+        val groundOrigin = Location(world, 0.0, 70.0, 0.0)
+        val elevatedTarget = BoundingBox(2.2, 71.0, -0.3, 2.8, 72.4, 0.3)
+
+        assertTrue(SelectionOcclusion.isClear(world, groundOrigin, elevatedTarget))
+    }
+
+    /** 实心高墙同时挡住夹取点、中心与中上部时仍判为被遮挡。 */
+    @Test
+    fun shouldBlockWhenFullWallCoversAllSamplePoints() {
+        val wall = block(Material.STONE_BRICKS, BoundingBox(1.0, 70.0, -1.0, 2.0, 74.0, 1.0))
+        val world = worldReturning(hit(wall), hit(wall), hit(wall))
+        val groundOrigin = Location(world, 0.0, 70.0, 0.0)
+        val elevatedTarget = BoundingBox(2.2, 71.0, -0.3, 2.8, 72.4, 0.3)
+
+        assertFalse(SelectionOcclusion.isClear(world, groundOrigin, elevatedTarget))
+    }
+
     /**
      * 构造目标碰撞箱：正前方 4~5 格。
      *
