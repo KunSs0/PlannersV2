@@ -54,7 +54,7 @@ object ActionRunner {
                 if (!line.matchesTrigger(triggerId, scope)) {
                     continue
                 }
-                if (executeLine(line, spec, scope, 0)) {
+                if (executeLine(line, spec, scope, 0) == LineOutcome.EXECUTED) {
                     executed += 1
                 }
             }
@@ -82,7 +82,7 @@ object ActionRunner {
         if (!conditionsMatch(flow, scope)) {
             return false
         }
-        return executeLine(line, spec, scope, 0)
+        return executeLine(line, spec, scope, 0) == LineOutcome.EXECUTED
     }
 
     /**
@@ -136,10 +136,14 @@ object ActionRunner {
                 scheduleNext(flow, spec, scope, index + 1, ticks)
                 return executed
             }
-            if (!executeLine(line, spec, scope, depth)) {
+            // 空目标属于正常无副作用跳过，继续执行后续动作；仅在运行期失败时中止当前流程。
+            val outcome = executeLine(line, spec, scope, depth)
+            if (outcome == LineOutcome.ABORTED) {
                 return executed
             }
-            executed += 1
+            if (outcome == LineOutcome.EXECUTED) {
+                executed += 1
+            }
             index += 1
         }
         return executed
@@ -186,9 +190,10 @@ object ActionRunner {
      * @param spec 所属 Action 结构。
      * @param scope 执行上下文。
      * @param depth 当前调用深度。
-     * @return 已执行时返回 true；目标为空或出现异常时返回 false。
+     * @return 单行执行结果：正常执行返回 [LineOutcome.EXECUTED]，目标为空跳过返回 [LineOutcome.SKIPPED]，
+     * 出现异常或无效上下文时返回 [LineOutcome.ABORTED]。
      */
-    private fun executeLine(line: ActionLine, spec: ActionSpec, scope: QueryScope, depth: Int): Boolean {
+    private fun executeLine(line: ActionLine, spec: ActionSpec, scope: QueryScope, depth: Int): LineOutcome {
         if (line.action.id == BuiltinActions.Call.id) {
             return executeCall(line, spec, scope, depth)
         }
@@ -202,16 +207,17 @@ object ActionRunner {
         try {
             val targets = resolveTargets(line, scope)
             if (targets.isEmpty() && !line.action.acceptsEmptyTargets) {
-                return false
+                // 目标容器为空且动作不接受空目标：跳过当前行，不打断同流程的后续动作。
+                return LineOutcome.SKIPPED
             }
             val scoped = scope.withFlowRunner { flowId, child ->
                 runFlow(spec, flowId, child, depth + 1)
             }.withLineTargets(targets)
             line.action.execute(scoped, line.arguments, targets)
-            return true
+            return LineOutcome.EXECUTED
         } catch (exception: Exception) {
             warning("Action ${line.path} failed in skill '${spec.skillId}': ${exception.message}")
-            return false
+            return LineOutcome.ABORTED
         }
     }
 
@@ -225,17 +231,18 @@ object ActionRunner {
      * @param spec 所属 Action 结构。
      * @param scope 执行上下文。
      * @param depth 当前调用深度。
-     * @return 执行过至少一次时返回 true。
+     * @return 执行过至少一次时返回 [LineOutcome.EXECUTED]；目标容器为空时返回 [LineOutcome.SKIPPED]。
      */
-    private fun executeCall(line: ActionLine, spec: ActionSpec, scope: QueryScope, depth: Int): Boolean {
+    private fun executeCall(line: ActionLine, spec: ActionSpec, scope: QueryScope, depth: Int): LineOutcome {
         val flowId = line.arguments.requireText(scope, "func", "f")
         if (line.targeters.isEmpty()) {
             runFlow(spec, flowId, scope, depth + 1)
-            return true
+            return LineOutcome.EXECUTED
         }
         val targets = resolveTargets(line, scope)
         if (targets.isEmpty()) {
-            return false
+            // 带目标器的流程调用未匹配到任何目标：仅跳过本行调用，不影响后续动作。
+            return LineOutcome.SKIPPED
         }
         for (target in targets) {
             val entity = target.bukkitEntity()
@@ -257,7 +264,7 @@ object ActionRunner {
             }
             runFlow(spec, flowId, scope.withTarget(entity), depth + 1)
         }
-        return true
+        return LineOutcome.EXECUTED
     }
 
     /**
@@ -270,11 +277,10 @@ object ActionRunner {
      * @param line 动作行。
      * @param scope 当前执行上下文。
      * @param depth 当前调用深度。
-     * @param skillId 目标技能 ID。
-     * @param flowId 目标技能里的流程名。
-     * @return 执行过至少一次时返回 true。
+     * @return 执行过至少一次时返回 [LineOutcome.EXECUTED]；目标为空时返回 [LineOutcome.SKIPPED]；
+     * 目标技能无效或施法者不是玩家时返回 [LineOutcome.ABORTED]。
      */
-    private fun executeSkillRun(line: ActionLine, scope: QueryScope, depth: Int): Boolean {
+    private fun executeSkillRun(line: ActionLine, scope: QueryScope, depth: Int): LineOutcome {
         val skillId = line.arguments.requireText(scope, "skill")
         // 未指定流程时执行目标技能的入口流程
         val explicitFlow = line.arguments.text(scope, "func", "f")
@@ -283,29 +289,34 @@ object ActionRunner {
         val otherSpec = if (other == null) null else other.actionSpec
         if (otherSpec == null) {
             warning("Action ${line.path} references skill '$skillId' without a structured action.")
-            return false
+            return LineOutcome.ABORTED
         }
         val caster = scope.sender
         if (caster !is Player) {
-            return false
+            return LineOutcome.ABORTED
         }
         val base = ActionScopeFactory.forSpecWithVariables(otherSpec, caster, scope.payload, scope.caster)
         if (line.targeters.isEmpty()) {
             runFlow(otherSpec, flowId, base, depth + 1)
-            return true
+            return LineOutcome.EXECUTED
         }
         val targets = resolveTargets(line, scope)
         if (targets.isEmpty()) {
-            return false
+            return LineOutcome.SKIPPED
         }
+        var ran = false
         for (target in targets) {
             val entity = target.bukkitEntity()
             if (entity == null) {
                 continue
             }
             runFlow(otherSpec, flowId, base.withTarget(entity), depth + 1)
+            ran = true
         }
-        return true
+        if (ran) {
+            return LineOutcome.EXECUTED
+        }
+        return LineOutcome.SKIPPED
     }
 
     /**
@@ -313,13 +324,13 @@ object ActionRunner {
      *
      * @param line 动作行。
      * @param scope 执行上下文。
-     * @return 释放请求被接受时返回 true。
+     * @return 释放请求被接受时返回 [LineOutcome.EXECUTED]；施法者不是玩家时返回 [LineOutcome.ABORTED]。
      */
-    private fun executeSkillCast(line: ActionLine, scope: QueryScope): Boolean {
+    private fun executeSkillCast(line: ActionLine, scope: QueryScope): LineOutcome {
         val skillId = line.arguments.requireText(scope, "skill")
         val caster = scope.sender
         if (caster !is Player) {
-            return false
+            return LineOutcome.ABORTED
         }
         val template = caster.plannersTemplate
         // 技能查询是异步的，释放必须在主线程进行
@@ -336,7 +347,7 @@ object ActionRunner {
             warning("Action ${line.path} failed to cast skill '$skillId': ${failure.message}")
             null
         }
-        return true
+        return LineOutcome.EXECUTED
     }
 
     /**
@@ -396,5 +407,23 @@ object ActionRunner {
             }
         }
         return true
+    }
+
+    /**
+     * 单行动作的执行结果分类。
+     *
+     * 用于在 [runLines] 中明确区分「正常执行」「空目标跳过」与「运行期失败中止」，
+     * 避免某一行未匹配到目标时静默短路同流程的后续无关动作。
+     */
+    private enum class LineOutcome {
+
+        /** 动作行已正常执行，计入已执行行数并继续推进。 */
+        EXECUTED,
+
+        /** 动作行因目标容器为空被跳过，不计入已执行行数，流程继续执行下一行。 */
+        SKIPPED,
+
+        /** 动作行因运行期异常或无效执行上下文失败，中止当前流程。 */
+        ABORTED,
     }
 }

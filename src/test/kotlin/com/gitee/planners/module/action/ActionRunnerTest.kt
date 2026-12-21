@@ -24,6 +24,7 @@ class ActionRunnerTest {
         ActionRegistry.resetToBuiltins()
         ActionRegistry.register(RecordAction)
         ActionRegistry.register(StrictRecordAction)
+        ActionRegistry.register(FailingAction)
         ActionRegistry.register(DamageTrigger)
         ActionRegistry.register(QuitTrigger)
         ActionRegistry.register(PayloadTrigger)
@@ -294,8 +295,80 @@ class ActionRunnerTest {
               - 'strict-record{tag="a"} @limit{n=0}'
         """.trimIndent()
         val spec = ActionParser.parse("test", section(yaml + "\n"), "action")
-        ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
+        val executed = ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
+        assertEquals(0, executed)
         assertTrue(STRICT_RECORDS.isEmpty())
+    }
+
+    /**
+     * 单行目标解析为空时只跳过该行，同流程后续动作继续执行。
+     */
+    @Test
+    fun continuesFlowAfterEmptyTargetLine() {
+        val yaml = """
+            fire:
+              - 'strict-record{tag="skipped"} @limit{n=0}'
+              - 'record{tag="after"}'
+        """.trimIndent()
+        val spec = ActionParser.parse("test", section(yaml + "\n"), "action")
+        val executed = ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
+        assertEquals(1, executed)
+        assertTrue(STRICT_RECORDS.isEmpty())
+        assertEquals(listOf("after"), RECORDS)
+    }
+
+    /**
+     * 互斥目标条件连写时，前一行空目标跳过，不影响后一行匹配与后续通用步骤。
+     */
+    @Test
+    fun continuesFlowAcrossMutuallyExclusiveTargetLines() {
+        val yaml = """
+            fire:
+              - 'strict-record{tag="branch-a"} @limit{n=0}'
+              - 'strict-record{tag="branch-b"} @sender'
+              - 'record{tag="tail"}'
+        """.trimIndent()
+        val spec = ActionParser.parse("test", section(yaml + "\n"), "action")
+        val sender = Location(null, 1.0, 64.0, 1.0)
+        val executed = ActionRunner.run(spec!!, ActionSpec.FIRE, QueryScope(sender = sender, label = "test"))
+        assertEquals(2, executed)
+        assertEquals(listOf("branch-b"), STRICT_RECORDS)
+        assertEquals(listOf("tail"), RECORDS)
+    }
+
+    /**
+     * 带目标器的 `call` 未匹配到目标时只跳过该调用，不中止同流程后续动作。
+     */
+    @Test
+    fun continuesFlowAfterEmptyTargetCall() {
+        val yaml = """
+            fire:
+              - 'call{func=inner} @limit{n=0}'
+              - 'record{tag="after-call"}'
+            inner:
+              - 'record{tag="inner"}'
+        """.trimIndent()
+        val spec = ActionParser.parse("test", section(yaml + "\n"), "action")
+        val executed = ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
+        assertEquals(1, executed)
+        assertEquals(listOf("after-call"), RECORDS)
+    }
+
+    /**
+     * 动作运行期抛出异常时仍中止当前流程，避免在损坏状态下继续执行后续行。
+     */
+    @Test
+    fun abortsFlowWhenActionThrowsRuntimeException() {
+        val yaml = """
+            fire:
+              - 'record{tag="before"}'
+              - 'failing'
+              - 'record{tag="after"}'
+        """.trimIndent()
+        val spec = ActionParser.parse("test", section(yaml + "\n"), "action")
+        val executed = ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
+        assertEquals(1, executed)
+        assertEquals(listOf("before"), RECORDS)
     }
 
     /** 目标器参数为动态值时按运行期值截断。 */
@@ -363,6 +436,22 @@ class ActionRunnerTest {
 
         override fun execute(scope: QueryScope, arguments: ActionArguments, targets: List<ActionTarget>) {
             STRICT_RECORDS.add(arguments.requireText(scope, "tag"))
+        }
+    }
+
+    /**
+     * 固定抛出运行期异常的测试动作，用于验证异常中止语义与空目标跳过的区别。
+     */
+    private object FailingAction : Action {
+
+        override val id = "failing"
+
+        override val aliases = listOf("failing")
+
+        override val acceptsEmptyTargets = true
+
+        override fun execute(scope: QueryScope, arguments: ActionArguments, targets: List<ActionTarget>) {
+            throw IllegalStateException("simulated action failure")
         }
     }
 
