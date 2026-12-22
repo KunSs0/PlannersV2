@@ -57,14 +57,19 @@ object CaptureScopes {
      * @return 作用域。
      */
     private fun build(captured: QueryScope, session: CaptureSession, target: Any?, label: String): QueryScope {
+        // 透传职业与全部变量读取器；onceKeys / targetCache / finderCache 按次新建，避免跨 tick 残留。
         return QueryScope(
             sender = captured.sender,
             caster = captured.caster,
             target = target,
             skill = captured.skill,
+            job = captured.job,
             profile = captured.profile,
             variables = captured.variables,
             skillFieldReader = captured.skillFieldReader,
+            skillVariableReader = captured.skillVariableReader,
+            jobFieldReader = captured.jobFieldReader,
+            jobVariableReader = captured.jobVariableReader,
             profileFieldReader = captured.profileFieldReader,
             dataReader = captured.dataReader,
             attrReader = captured.attrReader,
@@ -73,6 +78,7 @@ object CaptureScopes {
             payload = captured.payload,
             anchoredReader = captured.anchoredReader,
             timerCache = captured.timerCache,
+            area = captured.area,
         )
     }
 }
