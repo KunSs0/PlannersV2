@@ -1,13 +1,14 @@
 package com.gitee.planners.core.skill.status
 
 import com.gitee.planners.api.event.player.BackpackEquipEvent
+import com.gitee.planners.api.event.player.PlayerMagicPointEvent
+import com.gitee.planners.api.event.player.PlayerProfileLoadedEvent
 import com.gitee.planners.api.event.player.PlayerRouteClearedEvent
 import com.gitee.planners.api.event.player.PlayerSetRouteEvent
 import com.gitee.planners.api.event.player.PlayerSkillCastEvent
 import com.gitee.planners.api.event.player.PlayerSkillCooldownEvent
 import com.gitee.planners.api.event.player.PlayerSkillTreeNodeEvent
 import org.bukkit.Bukkit
-import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
@@ -17,7 +18,7 @@ import org.bukkit.event.player.PlayerQuitEvent
  * 技能状态失效监听。
  *
  * 只在"玩家状态可能变化"时打脏标记，具体计算统一由 [PlayerSkillStatus] 合并后执行：
- * 释放成功（资源已扣）、冷却写入、装备/卸下、职业与技能树变化、退出清理。
+ * 释放成功（资源已扣）、冷却写入与到期、法力变化、档案加载、装备/卸下、职业与技能树变化、退出清理。
  */
 object SkillStatusListener : Listener {
 
@@ -37,6 +38,16 @@ object SkillStatusListener : Listener {
     }
 
     /**
+     * 档案加载完成，预热玩家初始技能可用性缓存。
+     *
+     * @param event 档案加载事件。
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onProfileLoaded(event: PlayerProfileLoadedEvent) {
+        PlayerSkillStatus.invalidate(event.player, "profile-loaded")
+    }
+
+    /**
      * 释放成功后资源已扣除。
      *
      * @param event 释放事件。
@@ -47,13 +58,26 @@ object SkillStatusListener : Listener {
     }
 
     /**
-     * 冷却被写入，可能是脚本或外部入口设置的。
+     * 冷却被写入，可能是释放、共享冷却组或脚本触发；正冷却同时预约到期重算。
      *
      * @param event 冷却事件。
      */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onCooldown(event: PlayerSkillCooldownEvent.Set) {
         PlayerSkillStatus.invalidate(event.player, "cooldown")
+        if (event.ticks > 0) {
+            PlayerSkillStatus.scheduleCooldownExpiry(event.player, event.ticks.toLong())
+        }
+    }
+
+    /**
+     * 法力值增减或重设，通知状态服务按合并窗口重算。
+     *
+     * @param event 法力事件。
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onMagicPoint(event: PlayerMagicPointEvent) {
+        PlayerSkillStatus.invalidate(event.player, "mana")
     }
 
     /**
