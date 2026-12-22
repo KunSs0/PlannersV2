@@ -10,6 +10,7 @@ import taboolib.common.platform.function.warning
 import taboolib.common5.cint
 import taboolib.library.configuration.ConfigurationSection
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 
 interface Algorithm {
 
@@ -41,17 +42,26 @@ interface Algorithm {
         override val maxLevel = root.getInt("max")
 
         private val experience: QueryRef
+        private val pureLevelOnly: Boolean
+        private val levelExpCache = ConcurrentHashMap<Int, Int>()
         init {
             val raw = root.getString("experience")
             if (raw == null || raw.isBlank()) {
                 throw IllegalArgumentException("Level algorithm '$id' requires an experience expression")
             }
             experience = QueryRef.parseVariableExpression(raw, "level:$id:experience")
+            pureLevelOnly = isPureLevelRoots(experience.referencedRoots())
         }
 
         private val callbacks = parseCallbacks(id, root.getConfigurationSection("callbacks"))
 
         override fun getExp(player: Player, level: Int): CompletableFuture<Int> {
+            if (pureLevelOnly) {
+                val cached = levelExpCache[level]
+                if (cached != null) {
+                    return CompletableFuture.completedFuture(cached)
+                }
+            }
             val scope = QueryScope(
                 sender = player,
                 profile = player,
@@ -62,7 +72,11 @@ interface Algorithm {
             if (result == null) {
                 throw IllegalStateException("Level algorithm '$id' returned null")
             }
-            return CompletableFuture.completedFuture(QueryText.requireDouble(result, "level:$id:experience").cint)
+            val computed = QueryText.requireDouble(result, "level:$id:experience").cint
+            if (pureLevelOnly) {
+                levelExpCache[level] = computed
+            }
+            return CompletableFuture.completedFuture(computed)
         }
 
         override fun getCallbacks(level: Int): List<LevelCallback> {
@@ -88,6 +102,8 @@ interface Algorithm {
         override val maxLevel = root.getInt("max")
 
         private val experience: ImmutableVariable
+        private val pureLevelOnly: Boolean
+        private val levelExpCache = ConcurrentHashMap<Int, Int>()
         init {
             val raw = root.get("experience")
             if (raw == null) {
@@ -102,6 +118,7 @@ interface Algorithm {
                 levelRef,
                 "等级算法 '$id' 的 experience",
             )
+            pureLevelOnly = experience is ImmutableVariable.LevelRanges && experience.isPureLevelOnly()
         }
 
         private val callbacks = parseCallbacks(id, root.getConfigurationSection("callbacks"))
@@ -120,6 +137,12 @@ interface Algorithm {
          * @return 该级升到下一级所需经验。
          */
         internal fun experienceAt(player: Player?, level: Int): Int {
+            if (pureLevelOnly) {
+                val cached = levelExpCache[level]
+                if (cached != null) {
+                    return cached
+                }
+            }
             val scope = QueryScope(
                 sender = player,
                 profile = player,
@@ -130,7 +153,11 @@ interface Algorithm {
             if (result == null) {
                 throw IllegalStateException("Level algorithm '$id' returned null")
             }
-            return QueryText.requireDouble(result, "level:$id:experience").cint
+            val computed = QueryText.requireDouble(result, "level:$id:experience").cint
+            if (pureLevelOnly) {
+                levelExpCache[level] = computed
+            }
+            return computed
         }
 
         override fun getCallbacks(level: Int): List<LevelCallback> {
@@ -166,6 +193,21 @@ interface Algorithm {
                 return Table(root)
             }
             return Expression(root)
+        }
+
+        /**
+         * 判断公式引用的根集合是否只依赖 `level` 变量（或无外部依赖）。
+         *
+         * @param roots 公式引用的小写根集合。
+         * @return 可按等级静态缓存时返回 true。
+         */
+        private fun isPureLevelRoots(roots: Set<String>): Boolean {
+            for (root in roots) {
+                if (!root.equals("level", ignoreCase = true)) {
+                    return false
+                }
+            }
+            return true
         }
 
         /**

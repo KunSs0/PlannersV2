@@ -126,7 +126,7 @@ class LevelTableTest {
         }
     }
 
-    /** 单条公式写法仍按表达式算法解析。 */
+    /** 单条公式写法仍按表达式算法解析，且纯等级公式可跨次复用缓存结果。 */
     @Test
     fun keepsStringExpressionForm() {
         val config = Configuration.fromMap(
@@ -134,7 +134,7 @@ class LevelTableTest {
                 "legacy" to mapOf(
                     "min" to 1,
                     "max" to 10,
-                    "experience" to "level * 200",
+                    "experience" to "level >= 10 ? 2147483647 : [300, 450, 630, 970, 1440, 1940, 3000, 3920, 4970][level - 1]",
                 ),
             ),
         )
@@ -145,6 +145,11 @@ class LevelTableTest {
 
         assertTrue(algorithm is Algorithm.Expression)
         assertEquals(10, algorithm!!.maxLevel)
+        val player = org.mockito.Mockito.mock(org.bukkit.entity.Player::class.java)
+        assertEquals(300, algorithm.getExp(player, 1).join())
+        assertEquals(300, algorithm.getExp(player, 1).join())
+        assertEquals(630, algorithm.getExp(player, 3).join())
+        assertEquals(2147483647, algorithm.getExp(player, 10).join())
     }
 
     /** 缺少 experience 在加载期报错。 */

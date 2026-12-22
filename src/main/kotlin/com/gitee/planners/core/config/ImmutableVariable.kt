@@ -438,6 +438,22 @@ interface ImmutableVariable : Variable {
         }
 
         /**
+         * 判断全部分段是否仅依赖 `level`（不引用玩家或外部动态根），便于等级表安全缓存结果。
+         *
+         * @return 全部分段均为常量或仅引用 `level` 时返回 true。
+         */
+        internal fun isPureLevelOnly(): Boolean {
+            for (span in spans) {
+                for (root in span.value.referencedRoots()) {
+                    if (!root.equals("level", ignoreCase = true)) {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+
+        /**
          * 选中等级对应的分段。
          *
          * @param level 当前等级。

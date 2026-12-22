@@ -1,6 +1,7 @@
 package com.gitee.planners.module.action.query
 
 import com.gitee.action.api.query.QueryExpression
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 一个已解析的取值引用。
@@ -18,12 +19,19 @@ import com.gitee.action.api.query.QueryExpression
 class QueryRef private constructor(
     private val literal: Any?,
     private val path: QueryPath?,
-    private val expression: String?,
+    private val expression: QueryExpression?,
     private val template: QueryTemplate?,
     val label: String,
     private val source: String? = null,
     private val allowVariables: Boolean = false,
 ) {
+
+    /** 仅表达式形态使用的路径解析缓存，避免每次求值重复解析同一路径。 */
+    private val expressionPaths: ConcurrentHashMap<String, QueryPath>? = if (expression != null) {
+        ConcurrentHashMap()
+    } else {
+        null
+    }
 
     /**
      * 返回配置中的原始文本，用于需要整段公式的字段。
@@ -74,8 +82,8 @@ class QueryRef private constructor(
             return path.resolve(scope)
         }
         if (expression != null) {
-            // 表达式由 Action 求值；路径解析回调到技能侧的字段语义
-            return QueryExpression.parse(expression, label).evaluate { pathText ->
+            // 表达式已在加载期编译；运行期仅做求值，路径解析回调到技能侧的字段语义。
+            return expression.evaluate { pathText ->
                 resolvePath(pathText, scope)
             }
         }
@@ -118,6 +126,23 @@ class QueryRef private constructor(
     }
 
     /**
+     * 返回本引用依赖的查询根集合。
+     *
+     * 供等级算法等调用方在加载期判断公式是否仅依赖 `level` 等静态变量。
+     *
+     * @return 小写根名集合；字面量返回空集合。
+     */
+    internal fun referencedRoots(): Set<String> {
+        if (expression != null) {
+            return expression.roots()
+        }
+        if (path != null) {
+            return setOf(path.root.id)
+        }
+        return emptySet()
+    }
+
+    /**
      * 解析表达式中的一条路径。
      *
      * 允许裸标识符的公式（等级表）把裸名按上下文变量表解析；其余场景按查询路径解析，
@@ -131,7 +156,17 @@ class QueryRef private constructor(
         if (allowVariables && !pathText.contains('.')) {
             return resolveVariable(pathText, scope)
         }
-        return QueryPath.parse(pathText, label).resolve(scope)
+        val cache = expressionPaths
+        if (cache == null) {
+            return QueryPath.parse(pathText, label).resolve(scope)
+        }
+        val cached = cache[pathText]
+        if (cached != null) {
+            return cached.resolve(scope)
+        }
+        val parsed = QueryPath.parse(pathText, label)
+        cache[pathText] = parsed
+        return parsed.resolve(scope)
     }
 
     /**
@@ -226,10 +261,9 @@ class QueryRef private constructor(
          * @param label 配置路径，用于错误信息。
          * @return 表达式文本；解析失败时返回 null，由调用方按字面量处理。
          */
-        private fun tryExpression(text: String, label: String): String? {
+        private fun tryExpression(text: String, label: String): QueryExpression? {
             try {
-                validateExpression(text, label, false)
-                return text
+                return validateExpression(text, label, false)
             } catch (exception: IllegalArgumentException) {
                 return null
             }
@@ -263,8 +297,8 @@ class QueryRef private constructor(
             if (trimmed.isEmpty()) {
                 throw IllegalArgumentException("$label cannot be blank.")
             }
-            validateExpression(trimmed, label, false)
-            return QueryRef(null, null, trimmed, null, label, trimmed)
+            val compiled = validateExpression(trimmed, label, false)
+            return QueryRef(null, null, compiled, null, label, trimmed)
         }
 
         /**
@@ -284,12 +318,12 @@ class QueryRef private constructor(
             if (trimmed.isEmpty()) {
                 throw IllegalArgumentException("$label cannot be blank.")
             }
-            validateExpression(trimmed, label, true)
-            return QueryRef(null, null, trimmed, null, label, trimmed, true)
+            val compiled = validateExpression(trimmed, label, true)
+            return QueryRef(null, null, compiled, null, label, trimmed, true)
         }
 
         /**
-         * 校验表达式语法与根合法性。
+         * 校验表达式语法与根合法性并返回已编译表达式。
          *
          * 根校验复用 [QueryRoot]：允许变量的场景把未知裸标识符当作变量，其余场景报错，
          * 从而保留"未知标识符在加载期失败"的旧语义。
@@ -297,9 +331,14 @@ class QueryRef private constructor(
          * @param text 表达式文本。
          * @param label 配置路径，用于错误信息。
          * @param allowVariables 是否允许裸标识符作为变量。
+         * @return 已编译的求值表达式。
          * @throws IllegalArgumentException 语法或根非法时抛出。
          */
-        private fun validateExpression(text: String, label: String, allowVariables: Boolean) {
+        private fun validateExpression(
+            text: String,
+            label: String,
+            allowVariables: Boolean,
+        ): QueryExpression {
             val compiled = QueryExpression.parse(text, label)
             for (root in compiled.roots()) {
                 if (QueryRoot.of(root) != null) {
@@ -310,6 +349,7 @@ class QueryRef private constructor(
                 }
                 throw IllegalArgumentException("$label references unknown identifier '$root'.")
             }
+            return compiled
         }
 
         /** 解析 `<>` 外壳内部的内容。 */
@@ -328,8 +368,8 @@ class QueryRef private constructor(
                     return QueryRef(null, QueryPath.parse(trimmed, label), null, null, label, trimmed)
                 }
             }
-            validateExpression(trimmed, label, false)
-            return QueryRef(null, null, trimmed, null, label)
+            val compiled = validateExpression(trimmed, label, false)
+            return QueryRef(null, null, compiled, null, label)
         }
     }
 }
