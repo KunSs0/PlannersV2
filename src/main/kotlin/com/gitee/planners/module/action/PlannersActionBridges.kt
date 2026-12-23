@@ -5,54 +5,111 @@ import com.gitee.action.api.model.ActionArguments as ApiArguments
 import com.gitee.action.api.model.ActionContext as ApiContext
 import com.gitee.action.api.model.ActionOutcome as ApiOutcome
 import com.gitee.action.api.model.ActionTarget as ApiTarget
+import com.gitee.action.api.registry.RegistrationToken
 import com.gitee.action.api.spi.ActionCondition as ApiCondition
 import com.gitee.action.api.spi.ActionMechanism as ApiMechanism
 import com.gitee.action.api.spi.ActionTargeter as ApiTargeter
 import com.gitee.action.api.spi.ActionTrigger as ApiTrigger
 import com.gitee.action.api.statement.TriggerFacts
 import com.gitee.action.api.statement.TriggerKind
+import java.util.Locale
 
 /**
  * 技能动作到 Action 的适配层。
  *
- * 技能侧的实现保持原样，由适配器把 Action 的上下文、参数与目标转换为技能语义后委派执行。
- * 适配器在注册期生成，因此解析期就能通过 Action 的注册表找到这些条目。
+ * 技能侧的业务机制、目标器、条件与触发器通过适配器注册进 Action 注册表；
+ * 与 Action 内置 `core` 重名的通用条目（`message`/`command`/`log`/`delay`/`call`/`if`/
+ * `timer.start`/`timer.stop`/`expr`/`chance`/`permission`/`sender`/`this`/`timer`）
+ * 直接由 Action 底座承担，不再重复注册。
  */
 object PlannersActionBridges {
+
+    /** 由 Action 底座直接提供的通用机制主键，不重复桥接。 */
+    private val CORE_MECHANISMS: Set<String> = setOf(
+        "message",
+        "title",
+        "actionbar",
+        "sound",
+        "particle",
+        "command",
+        "log",
+        "delay",
+        "call",
+        "if",
+        "timer.start",
+        "timer.stop",
+    )
+
+    /** 由 Action 底座直接提供的通用条件主键。 */
+    private val CORE_CONDITIONS: Set<String> = setOf(
+        "expr",
+        "chance",
+        "permission",
+    )
+
+    /** 由 Action 底座直接提供的通用目标器主键。 */
+    private val CORE_TARGETERS: Set<String> = setOf(
+        "sender",
+        "members",
+        "player",
+        "nearest",
+        "this",
+        "actor",
+    )
+
+    /** 由 Action 底座直接提供的通用触发器主键。 */
+    private val CORE_TRIGGERS: Set<String> = setOf(
+        "timer",
+    )
+
+    /**
+     * 判断机制主键是否属于 Action 底座内置机制。
+     *
+     * @param id 机制主键。
+     * @return 由底座提供时返回 true。
+     */
+    fun isCoreMechanism(id: String): Boolean {
+        val key = id.trim().lowercase(Locale.ROOT)
+        return CORE_MECHANISMS.contains(key) || key.startsWith("calc.")
+    }
+
+    /**
+     * 判断条件主键是否属于 Action 底座内置条件。
+     *
+     * @param id 条件主键。
+     * @return 由底座提供时返回 true。
+     */
+    fun isCoreCondition(id: String): Boolean {
+        return CORE_CONDITIONS.contains(id.trim().lowercase(Locale.ROOT))
+    }
+
+    /**
+     * 判断目标器主键是否属于 Action 底座内置目标器。
+     *
+     * @param id 目标器主键。
+     * @return 由底座提供时返回 true。
+     */
+    fun isCoreTargeter(id: String): Boolean {
+        return CORE_TARGETERS.contains(id.trim().lowercase(Locale.ROOT))
+    }
+
+    /**
+     * 判断触发器主键是否属于 Action 底座内置触发器。
+     *
+     * @param id 触发器主键。
+     * @return 由底座提供时返回 true。
+     */
+    fun isCoreTrigger(id: String): Boolean {
+        return CORE_TRIGGERS.contains(id.trim().lowercase(Locale.ROOT))
+    }
 
     /**
      * 把技能注册表中已有的条目整体登记到 Action。
      *
-     * <p>只在插件启用阶段调用一次：此时技能侧的内置条目与外部插件条目都已注册，
-     * 一次性适配后即可由 Action 的解析器与引擎直接使用。</p>
-     *
      * @param owner 注册方，用于重载时撤销
      */
     fun installRegistry(owner: Any) {
-        for (id in ActionRegistry.actionIds()) {
-            val action = ActionRegistry.action(id)
-            if (action != null) {
-                registerMechanism(action, owner)
-            }
-        }
-        for (id in ActionRegistry.conditionIds()) {
-            val condition = ActionRegistry.condition(id)
-            if (condition != null) {
-                registerCondition(condition, owner)
-            }
-        }
-        for (id in ActionRegistry.targeterIds()) {
-            val targeter = ActionRegistry.targeter(id)
-            if (targeter != null) {
-                registerTargeter(targeter, owner)
-            }
-        }
-        for (id in ActionRegistry.triggerIds()) {
-            val trigger = ActionRegistry.trigger(id)
-            if (trigger != null) {
-                registerTrigger(trigger, owner)
-            }
-        }
+        ActionRegistry.syncAllToAction(owner)
     }
 
     /**
@@ -60,9 +117,13 @@ object PlannersActionBridges {
      *
      * @param delegate 技能动作
      * @param owner 注册方，用于重载时撤销
+     * @return 注册令牌；若由底座提供而跳过则返回 null
      */
-    fun registerMechanism(delegate: Action, owner: Any) {
-        ActionFacade.mechanisms().register(MechanismBridge(delegate), owner)
+    fun registerMechanism(delegate: Action, owner: Any): RegistrationToken? {
+        if (isCoreMechanism(delegate.id)) {
+            return null
+        }
+        return ActionFacade.mechanisms().register(MechanismBridge(delegate), owner)
     }
 
     /**
@@ -70,9 +131,13 @@ object PlannersActionBridges {
      *
      * @param delegate 技能条件
      * @param owner 注册方
+     * @return 注册令牌；若由底座提供而跳过则返回 null
      */
-    fun registerCondition(delegate: ActionCondition, owner: Any) {
-        ActionFacade.conditions().register(ConditionBridge(delegate), owner)
+    fun registerCondition(delegate: ActionCondition, owner: Any): RegistrationToken? {
+        if (isCoreCondition(delegate.id)) {
+            return null
+        }
+        return ActionFacade.conditions().register(ConditionBridge(delegate), owner)
     }
 
     /**
@@ -80,9 +145,13 @@ object PlannersActionBridges {
      *
      * @param delegate 技能目标器
      * @param owner 注册方
+     * @return 注册令牌；若由底座提供而跳过则返回 null
      */
-    fun registerTargeter(delegate: ActionTargeter, owner: Any) {
-        ActionFacade.targeters().register(TargeterBridge(delegate), owner)
+    fun registerTargeter(delegate: ActionTargeter, owner: Any): RegistrationToken? {
+        if (isCoreTargeter(delegate.id)) {
+            return null
+        }
+        return ActionFacade.targeters().register(TargeterBridge(delegate), owner)
     }
 
     /**
@@ -90,9 +159,13 @@ object PlannersActionBridges {
      *
      * @param delegate 技能触发器
      * @param owner 注册方
+     * @return 注册令牌；若由底座提供而跳过则返回 null
      */
-    fun registerTrigger(delegate: ActionTrigger, owner: Any) {
-        ActionFacade.triggers().register(TriggerBridge(delegate), owner)
+    fun registerTrigger(delegate: ActionTrigger, owner: Any): RegistrationToken? {
+        if (isCoreTrigger(delegate.id)) {
+            return null
+        }
+        return ActionFacade.triggers().register(TriggerBridge(delegate), owner)
     }
 
     /**
@@ -103,6 +176,24 @@ object PlannersActionBridges {
      */
     private fun convert(arguments: ApiArguments): ActionArguments {
         return ActionArguments(arguments.all(), arguments.getPath())
+    }
+
+    /**
+     * 过滤掉与 Action 底座冲突的别名，仅保留可安全注册的别名。
+     */
+    private fun safeAliases(aliases: List<String>, conflictCheck: (String) -> Boolean): List<String> {
+        val result = ArrayList<String>()
+        for (alias in aliases) {
+            val trimmed = alias.trim().lowercase(Locale.ROOT)
+            if (trimmed.isEmpty()) {
+                continue
+            }
+            if (conflictCheck(trimmed)) {
+                continue
+            }
+            result.add(trimmed)
+        }
+        return result
     }
 
     /**
@@ -117,7 +208,11 @@ object PlannersActionBridges {
         }
 
         override fun getAliases(): List<String> {
-            return delegate.aliases
+            return safeAliases(delegate.aliases) { key -> isCoreMechanism(key) }
+        }
+
+        override fun acceptsEmptyTargets(): Boolean {
+            return delegate.acceptsEmptyTargets
         }
 
         override fun validate(arguments: ApiArguments) {
@@ -129,11 +224,24 @@ object PlannersActionBridges {
             arguments: ApiArguments,
             targets: List<ApiTarget>,
         ): ApiOutcome {
-            delegate.execute(
-                PlannersActionContexts.scopeOf(context),
-                convert(arguments),
-                PlannersActionTargets.toPlannersAll(targets),
-            )
+            val baseScope = PlannersActionContexts.scopeOf(context)
+            val plannersTargets = PlannersActionTargets.toPlannersAll(targets)
+            if (plannersTargets.isEmpty() && !delegate.acceptsEmptyTargets) {
+                return ApiOutcome.none()
+            }
+            val apiSpec = context.getSpec()
+            val plannersSpec = PlannersActionContexts.plannersSpecOf(context)
+            val scoped = if (apiSpec != null) {
+                baseScope.withFlowRunner { flowId, childScope ->
+                    val childContext = PlannersActionContexts.of(childScope, context.getHost(), plannersSpec)
+                        .withDepth(context.getDepth() + 1)
+                        .withSpec(apiSpec)
+                    ActionFacade.engine().run(apiSpec, flowId, childContext)
+                }.withLineTargets(plannersTargets)
+            } else {
+                baseScope.withLineTargets(plannersTargets)
+            }
+            delegate.execute(scoped, convert(arguments), plannersTargets)
             return ApiOutcome.none()
         }
     }
@@ -150,7 +258,7 @@ object PlannersActionBridges {
         }
 
         override fun getAliases(): List<String> {
-            return delegate.aliases
+            return safeAliases(delegate.aliases) { key -> isCoreCondition(key) }
         }
 
         override fun validate(arguments: ApiArguments) {
@@ -178,11 +286,15 @@ object PlannersActionBridges {
         }
 
         override fun getAliases(): List<String> {
-            return delegate.aliases
+            return safeAliases(delegate.aliases) { key -> isCoreTargeter(key) }
         }
 
         override fun isSource(): Boolean {
-            return PlannersActionSources.isSource(delegate.id)
+            return PlannersActionSources.isSource(delegate.id) || delegate.acceptsEmptyInput
+        }
+
+        override fun acceptsEmptyInput(): Boolean {
+            return delegate.acceptsEmptyInput
         }
 
         override fun validate(arguments: ApiArguments) {
@@ -215,11 +327,11 @@ object PlannersActionBridges {
         }
 
         override fun getAliases(): List<String> {
-            return delegate.aliases
+            return safeAliases(delegate.aliases) { key -> isCoreTrigger(key) }
         }
 
         override fun getKind(): TriggerKind {
-            if (PlannersActionSources.isTimer(delegate.id)) {
+            if (PlannersActionSources.isTimer(delegate.id) || delegate.id == BuiltinTriggers.Timer.id) {
                 return TriggerKind.TIMER
             }
             return TriggerKind.EVENT

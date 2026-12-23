@@ -273,18 +273,17 @@ class ActionRunnerTest {
         }
     }
 
-    /** 引用不存在的流程直接报错。 */
+    /** 引用不存在的流程在加载期直接报错。 */
     @Test
     fun rejectsUnknownFlow() {
         val yaml = """
             fire:
               - 'call{func=missing}'
         """.trimIndent()
-        val spec = ActionParser.parse("test", section(yaml + "\n"), "action")
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
+            ActionParser.parse("test", section(yaml + "\n"), "action")
         }
-        assertTrue(failure.message!!.contains("Unknown action flow"))
+        assertTrue(failure.message!!.contains("未知流程"))
     }
 
     /** 目标器解析为空时动作被跳过。 */
@@ -295,8 +294,7 @@ class ActionRunnerTest {
               - 'strict-record{tag="a"} @limit{n=0}'
         """.trimIndent()
         val spec = ActionParser.parse("test", section(yaml + "\n"), "action")
-        val executed = ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
-        assertEquals(0, executed)
+        ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
         assertTrue(STRICT_RECORDS.isEmpty())
     }
 
@@ -311,8 +309,7 @@ class ActionRunnerTest {
               - 'record{tag="after"}'
         """.trimIndent()
         val spec = ActionParser.parse("test", section(yaml + "\n"), "action")
-        val executed = ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
-        assertEquals(1, executed)
+        ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
         assertTrue(STRICT_RECORDS.isEmpty())
         assertEquals(listOf("after"), RECORDS)
     }
@@ -329,9 +326,9 @@ class ActionRunnerTest {
               - 'record{tag="tail"}'
         """.trimIndent()
         val spec = ActionParser.parse("test", section(yaml + "\n"), "action")
-        val sender = Location(null, 1.0, 64.0, 1.0)
-        val executed = ActionRunner.run(spec!!, ActionSpec.FIRE, QueryScope(sender = sender, label = "test"))
-        assertEquals(2, executed)
+        val world = org.mockito.Mockito.mock(org.bukkit.World::class.java)
+        val sender = Location(world, 1.0, 64.0, 1.0)
+        ActionRunner.run(spec!!, ActionSpec.FIRE, QueryScope(sender = sender, label = "test"))
         assertEquals(listOf("branch-b"), STRICT_RECORDS)
         assertEquals(listOf("tail"), RECORDS)
     }
@@ -349,8 +346,7 @@ class ActionRunnerTest {
               - 'record{tag="inner"}'
         """.trimIndent()
         val spec = ActionParser.parse("test", section(yaml + "\n"), "action")
-        val executed = ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
-        assertEquals(1, executed)
+        ActionRunner.run(spec!!, ActionSpec.FIRE, scope())
         assertEquals(listOf("after-call"), RECORDS)
     }
 

@@ -17,7 +17,7 @@ object BuiltinTriggers {
 
         override val id = "pl.ontimer"
 
-        override val aliases = listOf(id, "timer", "t")
+        override val aliases = listOf(id, "t")
 
         override fun validate(arguments: ActionArguments) {
             arguments.rejectUnknown("ticks", "t", "interval", "id", "delay", "d", "times", "n")

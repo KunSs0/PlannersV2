@@ -13,4 +13,7 @@ object PlannersActionAttributes {
 
     /** 本次执行的查询作用域，承载技能运行期的全部宿主对象。 */
     val SCOPE: AttributeKey<QueryScope> = AttributeKey("planners.scope")
+
+    /** 本次执行所属的技能结构，供系统入口按玩家目标重建作用域时使用。 */
+    val SPEC: AttributeKey<ActionSpec> = AttributeKey("planners.spec")
 }

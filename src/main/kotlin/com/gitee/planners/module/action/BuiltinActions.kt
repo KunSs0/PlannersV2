@@ -1,5 +1,6 @@
 package com.gitee.planners.module.action
 
+import com.gitee.planners.api.PlayerTemplateAPI.plannersTemplate
 import com.gitee.planners.module.action.query.QueryScope
 import org.bukkit.Bukkit
 import taboolib.common.platform.function.warning
@@ -130,13 +131,47 @@ object BuiltinActions {
 
         override val aliases = listOf(id)
 
+        override val acceptsEmptyTargets = true
+
         override fun validate(arguments: ActionArguments) {
             arguments.require("skill")
             arguments.rejectUnknown("skill", "func", "f")
         }
 
         override fun execute(scope: QueryScope, arguments: ActionArguments, targets: List<ActionTarget>) {
-            // 跨技能编排由运行时处理，本动作不直接执行副作用。
+            val skillId = arguments.requireText(scope, "skill")
+            val explicitFlow = arguments.text(scope, "func", "f")
+            val flowId = if (explicitFlow == null) {
+                ActionSpec.FIRE
+            } else {
+                explicitFlow
+            }
+            val other = com.gitee.planners.api.Registries.SKILL.getOrNull(skillId)
+            val otherSpec = if (other == null) {
+                null
+            } else {
+                other.actionSpec
+            }
+            if (otherSpec == null) {
+                warning("Action ${arguments.path} references skill '$skillId' without a structured action.")
+                return
+            }
+            val caster = scope.sender
+            if (caster !is org.bukkit.entity.Player) {
+                return
+            }
+            val base = ActionScopeFactory.forSpecWithVariables(otherSpec, caster, scope.payload, scope.caster)
+            if (targets.isEmpty()) {
+                ActionRunner.run(otherSpec, flowId, base)
+                return
+            }
+            for (target in targets) {
+                val entity = target.bukkitEntity()
+                if (entity == null) {
+                    continue
+                }
+                ActionRunner.run(otherSpec, flowId, base.withTarget(entity))
+            }
         }
     }
 
@@ -151,13 +186,33 @@ object BuiltinActions {
 
         override val aliases = listOf(id)
 
+        override val acceptsEmptyTargets = true
+
         override fun validate(arguments: ActionArguments) {
             arguments.require("skill")
             arguments.rejectUnknown("skill")
         }
 
         override fun execute(scope: QueryScope, arguments: ActionArguments, targets: List<ActionTarget>) {
-            // 技能释放由运行时处理，本动作不直接执行副作用。
+            val skillId = arguments.requireText(scope, "skill")
+            val caster = scope.sender
+            if (caster !is org.bukkit.entity.Player) {
+                return
+            }
+            val template = caster.plannersTemplate
+            template.getSkill(skillId).thenAccept { skill ->
+                if (Bukkit.isPrimaryThread()) {
+                    com.gitee.planners.api.PlannersAPI.cast(caster, skill)
+                } else {
+                    Bukkit.getScheduler().runTask(
+                        taboolib.platform.BukkitPlugin.getInstance(),
+                        Runnable { com.gitee.planners.api.PlannersAPI.cast(caster, skill) },
+                    )
+                }
+            }.exceptionally { failure ->
+                warning("Action ${arguments.path} failed to cast skill '$skillId': ${failure.message}")
+                null
+            }
         }
     }
 

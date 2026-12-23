@@ -146,7 +146,7 @@ class ActionParserTest {
         val failure = assertThrows(IllegalArgumentException::class.java) {
             ActionParser.parse("test", section(yaml + "\n"), "action")
         }
-        assertTrue(failure.message!!.contains("unsupported field"))
+        assertTrue(failure.message!!.contains("不支持该字段"))
     }
 
     /** 未知动作名报错并列出可用动作。 */
@@ -155,7 +155,7 @@ class ActionParserTest {
         val failure = assertThrows(IllegalArgumentException::class.java) {
             ActionParser.parseLine("nope{text=\"a\"}", "action.fire[0]")
         }
-        assertTrue(failure.message!!.contains("unknown action"))
+        assertTrue(failure.message!!.contains("未注册的机制"))
     }
 
     /** 未知条件名报错。 */
@@ -173,7 +173,7 @@ class ActionParserTest {
         val failure = assertThrows(IllegalArgumentException::class.java) {
             ActionParser.parseLine("log{text=\"a\"} @nope", "action.fire[0]")
         }
-        assertTrue(failure.message!!.contains("unknown targeter"))
+        assertTrue(failure.message!!.contains("未注册的目标器"))
     }
 
     /** 未知触发器报错。 */
@@ -182,7 +182,7 @@ class ActionParserTest {
         val failure = assertThrows(IllegalArgumentException::class.java) {
             ActionParser.parseLine("log{text=\"a\"} ~nope", "action.fire[0]")
         }
-        assertTrue(failure.message!!.contains("unknown trigger"))
+        assertTrue(failure.message!!.contains("未注册的触发器"))
     }
 
     /** 一行只能有一个触发器。 */
@@ -194,7 +194,7 @@ class ActionParserTest {
                 "action.fire[0]",
             )
         }
-        assertTrue(failure.message!!.contains("single"))
+        assertTrue(failure.message!!.contains("没有语句"))
     }
 
     /** 触发器冒号写法等价于 ticks 参数。 */
@@ -246,13 +246,11 @@ class ActionParserTest {
         assertTrue(line.arguments.keys.contains("text"))
     }
 
-    /** 重复参数直接报错。 */
+    /** 同键重复声明遵循 Action 底座语义合并为逗号列表。 */
     @Test
     fun rejectsDuplicateArgument() {
-        val failure = assertThrows(IllegalArgumentException::class.java) {
-            ActionParser.parseLine("log{text=\"a\"; text=\"b\"}", "action.fire[0]")
-        }
-        assertTrue(failure.message!!.contains("duplicate"))
+        val line = ActionParser.parseLine("log{text=\"a\"; text=\"b\"}", "action.fire[0]")
+        assertEquals("a,b", line.arguments.literalText("text"))
     }
 
     /** 缺少必填参数在加载期报错。 */
@@ -270,6 +268,6 @@ class ActionParserTest {
         val failure = assertThrows(IllegalArgumentException::class.java) {
             ActionParser.parseLine("log{text=\"a\"; extra=\"b\"}", "action.fire[0]")
         }
-        assertTrue(failure.message!!.contains("unsupported argument"))
+        assertTrue(failure.message!!.contains("unknown arguments"))
     }
 }

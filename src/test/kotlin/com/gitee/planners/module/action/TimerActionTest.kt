@@ -52,7 +52,7 @@ class TimerActionTest {
         return parsed
     }
 
-    /** 启动后按周期触发流程，次数用尽自动取消。 */
+    /** 启动后按周期触发流程，次数用尽自动取消不再续期。 */
     @Test
     fun startsRepeatingFlowAndStopsAfterTimes() {
         val parsed = spec(
@@ -68,20 +68,19 @@ class TimerActionTest {
         ActionRunner.run(parsed, "fire", QueryScope(label = "timer"))
 
         assertEquals(1, dispatcher.tasks.size)
-        assertEquals(10L, dispatcher.tasks[0].periodTicks)
-        val task = dispatcher.tasks[0]
-
-        task.runnable.run()
+        dispatcher.tasks[0].runnable.run()
         assertEquals(1, counter.steps)
-        task.runnable.run()
-        assertEquals(2, counter.steps)
-        assertTrue(task.cancelled)
+        // Action 底座定时器按单次续期调度：第 1 帧后排入第 2 帧
+        assertEquals(2, dispatcher.tasks.size)
+        assertEquals(10L, dispatcher.tasks[1].delayTicks)
 
-        task.runnable.run()
+        dispatcher.tasks[1].runnable.run()
         assertEquals(2, counter.steps)
+        // 次数用尽后不再续期
+        assertEquals(2, dispatcher.tasks.size)
     }
 
-    /** 同一 id 启动两次会得到两份实例，停止时全部取消。 */
+    /** 同一 id 启动两次时后者覆盖前者并取消旧任务，停止时取消当前活跃任务。 */
     @Test
     fun sameIdKeepsBothInstances() {
         val parsed = spec(

@@ -9,6 +9,7 @@ package com.gitee.planners.module.action
 class ActionSpec(
     val skillId: String,
     val flows: Map<String, ActionFlow>,
+    val compiled: com.gitee.action.api.model.ActionSpec? = null,
 ) {
 
     /**

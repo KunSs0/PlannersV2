@@ -193,7 +193,8 @@ object Planners : Plugin() {
         skillTimingPolicy.get()
         Metrics(15573, BukkitPlugin.getInstance().description.version, Platform.BUKKIT)
         LOGO.forEach(::info)
-        // 动作调度器必须在注册表加载前安装，否则 server 流程与定时器无法开工。
+        // 动作调度器与 Action 引擎域必须在注册表加载前安装，否则技能解析与定时器无法开工。
+        com.gitee.planners.module.action.PlannersActionInstaller.install(BukkitPlugin.getInstance())
         com.gitee.planners.module.action.BukkitActionDispatcher.install()
     }
 

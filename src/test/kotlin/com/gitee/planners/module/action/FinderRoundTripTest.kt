@@ -48,6 +48,7 @@ class FinderRoundTripTest {
     private fun player(uuid: UUID): Player {
         val player = Mockito.mock(Player::class.java)
         Mockito.`when`(player.uniqueId).thenReturn(uuid)
+        Mockito.`when`(player.isOnline).thenReturn(true)
         return player
     }
 

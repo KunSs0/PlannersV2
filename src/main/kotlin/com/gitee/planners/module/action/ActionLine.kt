@@ -23,6 +23,7 @@ class ActionLine(
     val triggerArguments: ActionArguments?,
     val path: String,
     val source: String,
+    val compiled: com.gitee.action.api.model.ActionLine? = null,
 ) {
 
     /**

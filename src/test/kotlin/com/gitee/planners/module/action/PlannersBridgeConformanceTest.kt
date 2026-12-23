@@ -13,10 +13,8 @@ import org.junit.jupiter.api.Test
 /**
  * 桥接一致性用例。
  *
- * 目前只验证"桥接后的机制进入 Action 注册表、可按主键与别名查到"。
- *
- * 派发路径的用例暂缺：引擎对单行结构的 `run` 在本用例的构造方式下返回 0 且不产生告警或异常，
- * 原因尚未查明，因此没有用错误断言把它固定下来。详见设计文档"未完成项"。
+ * 验证通过 Planners 注册表登记的机制进入 Action 底座注册表后，
+ * 可按主键与别名解析，并通过 `ActionParser` → `Action.engine()` 完整执行派发。
  */
 class PlannersBridgeConformanceTest {
 
@@ -25,17 +23,16 @@ class PlannersBridgeConformanceTest {
 
     /**
      * 安装服务、作用域与取值根，并登记测试机制。
-     *
-     * 注册表按 JVM 共享，重复注册会被拒绝，因此只在缺失时登记。
      */
     @BeforeEach
     fun setUp() {
         ActionTestBootstrap.ensureInstalled()
-        PlannersActionScopes.install(this)
-        PlannersQueryRoots.install(this)
-        if (ActionApi.mechanisms().get(RECORDER_ID) == null) {
-            PlannersActionBridges.registerMechanism(recorder, this)
-        }
+        ActionRegistry.resetToBuiltins()
+        ActionRegistry.register(recorder)
+        recorder.calls = 0
+        recorder.lastScope = null
+        recorder.lastArguments = null
+        recorder.lastTargets = null
     }
 
     /**
@@ -46,6 +43,24 @@ class PlannersBridgeConformanceTest {
         val bridged = ActionApi.mechanisms().require(RECORDER_ID)
         assertEquals(RECORDER_ID, bridged.getId())
         assertEquals(bridged, ActionApi.mechanisms().get("test.alias"))
+    }
+
+    /**
+     * 通过 `ActionParser` 编译并由 `Action.engine()` 实际派发执行，参数与上下文完整透传。
+     */
+    @Test
+    fun dispatchesBridgedMechanismThroughActionEngine() {
+        val world = org.mockito.Mockito.mock(org.bukkit.World::class.java)
+        val sender = org.bukkit.Location(world, 3.0, 64.0, 5.0)
+        val spec = ActionParser.parse("bridge_test", listOf("test.alias{tag=\"ok\"} @sender"), "skill:bridge_test.action")
+        if (spec == null) {
+            error("ActionSpec should not be null")
+        }
+        val scope = QueryScope(sender = sender, label = "bridge_test")
+        ActionRunner.run(spec, ActionSpec.FIRE, scope)
+        assertEquals(1, recorder.calls)
+        assertEquals("ok", recorder.lastArguments!!.literalText("tag"))
+        assertEquals(1, recorder.lastTargets!!.size)
     }
 
     /** 记录调用的测试机制。 */
