@@ -166,15 +166,19 @@ class MagicPointProviderTest {
     fun skillAndApiChangesUseProviderTransactions() {
         val provider = Mockito.mock(MagicPointProvider::class.java)
         MagicPointProvider.INSTANCE = provider
+        val expectedContext = mapOf("stage" to "start", "provider" to "planners")
         Mockito.`when`(provider.getPoint(player)).thenReturn(12)
-        Mockito.`when`(provider.consumePoint(player, 5)).thenReturn(true)
+        Mockito.`when`(provider.resolvePointCost(player, 5, "test_skill", expectedContext)).thenReturn(5)
+        Mockito.`when`(provider.consumePoint(player, 5, "test_skill", expectedContext)).thenReturn(true)
         val skill = Mockito.mock(PlayerSkill::class.java)
+        Mockito.`when`(skill.id).thenReturn("test_skill")
         val execution = SkillExecutionContext.create(Any(), 1, Mockito.mock(ImmutableSkill::class.java))
         execution.setVariable("mp", 5)
         val condition = MagicPointPreCondition()
         assertNull(condition.verify(player, skill, execution))
         condition.consume(player, skill, execution)
-        Mockito.verify(provider).consumePoint(player, 5)
+        Mockito.verify(provider).resolvePointCost(player, 5, "test_skill", expectedContext)
+        Mockito.verify(provider).consumePoint(player, 5, "test_skill", expectedContext)
         PlayerTemplateAPI[player.uniqueId] = PlayerTemplate(1, player, null, emptyMap())
         Mockito.doAnswer { call ->
             // 事件监听修改后的数值也必须传入实际的资源变更。

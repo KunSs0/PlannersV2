@@ -126,6 +126,25 @@ interface MagicPointProvider : AutoCloseable {
     }
 
     /**
+     * 解析经提供器前置事件修正后的有效非负法力消耗，不修改实际法力余额。
+     *
+     * @param player 目标玩家。
+     * @param amount 基础非负消耗点数。
+     * @param source 消耗来源标识（如技能 ID，默认空串）。
+     * @param data 消耗上下文只读扩展载荷。
+     * @return 修正后的有效消耗点数；若被前置事件取消则返回 null。
+     */
+    fun resolvePointCost(
+        player: Player,
+        amount: Int,
+        source: String = "",
+        data: Map<String, Any?> = emptyMap(),
+    ): Int? {
+        require(amount >= 0) { "法力消耗必须为非负整数" }
+        return amount
+    }
+
+    /**
      * 检查并扣除非负消耗，外部提供器可使用原生资源扣费接口保留小数余额。
      *
      * @param player 目标玩家。
@@ -140,6 +159,24 @@ interface MagicPointProvider : AutoCloseable {
         }
         changePoint(player, -amount)
         return true
+    }
+
+    /**
+     * 携带来源与上下文载荷执行非负消耗，默认委托给双参 [consumePoint]。
+     *
+     * @param player 目标玩家。
+     * @param amount 基础非负消耗点数。
+     * @param source 消耗来源标识（如技能 ID）。
+     * @param data 消耗上下文只读扩展载荷。
+     * @return 余额足够并完成扣费时为 true，否则不修改资源。
+     */
+    fun consumePoint(
+        player: Player,
+        amount: Int,
+        source: String,
+        data: Map<String, Any?> = emptyMap(),
+    ): Boolean {
+        return consumePoint(player, amount)
     }
 
     /**

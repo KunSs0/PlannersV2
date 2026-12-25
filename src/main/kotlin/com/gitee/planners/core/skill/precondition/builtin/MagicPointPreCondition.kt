@@ -31,17 +31,33 @@ class MagicPointPreCondition : CastPreCondition {
      * @return 余额不足时的失败信息，未配置消耗或余额足够时为 null。
      */
     override fun verify(player: Player, skill: PlayerSkill, execution: SkillExecutionContext): CastPreConditionResult? {
-        // 校验只读取展示门槛；真正消费由提供器再次检查并操作权威存储。
+        // 校验走提供器预检入口；真正消费由提供器再次检查并操作权威存储。
         val cost = execution.getVariable("mp")?.cint
         if (cost == null) {
             return null
         }
+        val baseCost = cost.coerceAtLeast(0)
+        val skillId = skill.id ?: ""
+        val contextData = mapOf("stage" to "start", "provider" to "planners")
+        val resolved = MagicPointProvider.INSTANCE.resolvePointCost(player, baseCost, skillId, contextData)
         val current = MagicPointProvider.INSTANCE.getPoint(player)
-        if (cost > current) {
-            return CastPreConditionResult.Failure(this, mapOf(
-                "required" to cost,
-                "current" to current
-            ))
+        if (resolved == null) {
+            return CastPreConditionResult.Failure(
+                this,
+                mapOf(
+                    "required" to baseCost,
+                    "current" to current,
+                ),
+            )
+        }
+        if (resolved > current) {
+            return CastPreConditionResult.Failure(
+                this,
+                mapOf(
+                    "required" to resolved,
+                    "current" to current,
+                ),
+            )
         }
         return null
     }
@@ -56,8 +72,13 @@ class MagicPointPreCondition : CastPreCondition {
     override fun consume(player: Player, skill: PlayerSkill, execution: SkillExecutionContext) {
         val cost = execution.getVariable("mp")?.cint
         if (cost != null) {
+            val baseCost = cost.coerceAtLeast(0)
+            val skillId = skill.id ?: ""
+            val contextData = mapOf("stage" to "start", "provider" to "planners")
             // 扣费时再次验证真实余额，禁止使用整数投影读改写。
-            check(MagicPointProvider.INSTANCE.consumePoint(player, cost)) { "技能扣费时法力不足: $cost" }
+            check(MagicPointProvider.INSTANCE.consumePoint(player, baseCost, skillId, contextData)) {
+                "技能扣费时法力不足: $baseCost"
+            }
         }
     }
 
