@@ -137,6 +137,11 @@ object PickSessionManager : PickInputReceiver {
         entry.timeoutTask = submit(delay = definition.maxDurationTicks.toLong()) {
             timeout(player.uniqueId, entry)
         }
+        if (definition is EntityPickDefinition && definition.tolerance > 0.0) {
+            entry.refreshTask = submit(delay = 1L, period = 1L) {
+                refresh(player.uniqueId, entry)
+            }
+        }
         try {
             session.begin()
         } catch (throwable: Throwable) {
@@ -229,6 +234,7 @@ object PickSessionManager : PickInputReceiver {
             return
         }
         entry.cancelTimeout()
+        entry.cancelRefresh()
         val result: PickResult?
         try {
             result = entry.session.confirm(input)
@@ -318,6 +324,24 @@ object PickSessionManager : PickInputReceiver {
             mapEntry.value.close(PickCloseReason.PLUGIN_DISABLED)
         }
         PickAPI.unbind(PickSessionManager)
+    }
+
+    /**
+     * 每 tick 刷新启用了射线宽容的实体候选，避免移动目标高亮滞后。
+     *
+     * @param playerId 玩家唯一标识。
+     * @param entry 会话条目。
+     */
+    private fun refresh(playerId: UUID, entry: Entry) {
+        val current = sessions[playerId]
+        if (current !== entry) {
+            entry.cancelRefresh()
+            return
+        }
+        val plannersSession = entry.session as? PlannersPickSession
+        if (plannersSession != null) {
+            plannersSession.refreshCandidate()
+        }
     }
 
     /**
@@ -416,6 +440,9 @@ object PickSessionManager : PickInputReceiver {
 
         var timeoutTask: PlatformExecutor.PlatformTask? = null
 
+        /** 实体宽容候选的 1-tick 刷新任务；仅在启用 `tolerance > 0` 时启动。 */
+        var refreshTask: PlatformExecutor.PlatformTask? = null
+
         /** 是否已上报过失败，保证一轮指向只提示一次。 */
         var notified: Boolean = false
 
@@ -431,12 +458,24 @@ object PickSessionManager : PickInputReceiver {
         }
 
         /**
+         * 取消实体候选定时刷新任务。
+         */
+        fun cancelRefresh() {
+            val task = refreshTask
+            if (task != null) {
+                task.cancel()
+            }
+            refreshTask = null
+        }
+
+        /**
          * 停止任务并通知 provider 会话。
          *
          * @param reason 会话停止原因。
          */
         fun close(reason: PickCloseReason) {
             cancelTimeout()
+            cancelRefresh()
             session.close(reason)
         }
     }

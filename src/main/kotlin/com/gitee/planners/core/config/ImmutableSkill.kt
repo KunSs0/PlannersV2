@@ -66,7 +66,7 @@ class ImmutableSkill(config: Configuration) : Unique {
     /**
      * 指向候选过滤链。
      *
-     * 来自 `__option__.pick.filter.entity.targeters`，按动作行同一套目标器语法解析；
+     * 来自 `__option__.pick.filter.targeters`，按动作行同一套目标器语法解析；
      * 未配置过滤链时为空列表，表示只做 provider 的几何校验。
      */
     val pickFilterSteps: List<ActionTargeterStep> =

@@ -16,43 +16,47 @@ import org.mockito.Mockito
 import taboolib.module.configuration.Configuration
 
 /**
- * 验证 `__option__.pick.range` 的静态兼容、动态表达式求值与非法配置拒绝。
+ * 验证 `__option__.pick.range` 的静态兼容、动态表达式求值、射线宽容解析与非法配置拒绝。
  */
 class PickDynamicRangeTest {
 
     /**
-     * 静态正数射程直接返回具体定义，不引入动态包装。
+     * 静态正数射程直接返回具体定义，不引入动态包装，并透传 `tolerance` 与无破折号字段。
      */
     @Test
     fun parsesStaticNumericRangeDirectly() {
         val entity = parse(
             """
             type: entity
-            max-duration-ticks: 20
+            duration: 20
             range: 20
-            max-angle-degrees: 35
-            require-line-of-sight: true
+            angle: 35
+            sight: true
+            tolerance: 2.0
             fallback: self
             """,
         )
         assertTrue(entity is EntityPickDefinition)
         val entityDef = entity as EntityPickDefinition
         assertEquals(20.0, entityDef.range)
+        assertEquals(2.0, entityDef.tolerance)
         assertEquals(20.0, entityDef.fields()["range"])
+        assertEquals(2.0, entityDef.fields()["tolerance"])
         assertEquals(EntityPickDefinition.FALLBACK_SELF, entityDef.fallback)
 
         val position = parse(
             """
             type: position
-            max-duration-ticks: 60
+            duration: 60
             range: 12.5
-            placement: block-surface
-            require-line-of-sight: false
+            placement: surface
+            sight: false
             """,
         )
         assertTrue(position is PositionPickDefinition)
         val positionDef = position as PositionPickDefinition
         assertEquals(12.5, positionDef.range)
+        assertEquals("surface", positionDef.placement)
         assertEquals(12.5, positionDef.fields()["range"])
     }
 
@@ -64,10 +68,11 @@ class PickDynamicRangeTest {
         val definition = parse(
             """
             type: entity
-            max-duration-ticks: 20
+            duration: 20
             range: "<skill.var.pickRange>"
-            max-angle-degrees: 35
-            require-line-of-sight: true
+            angle: 35
+            sight: true
+            tolerance: 1.8
             fallback: self
             """,
         )
@@ -91,6 +96,7 @@ class PickDynamicRangeTest {
         assertEquals(23.0, entityDef.range)
         assertEquals(23.0, entityDef.fields()["range"])
         assertEquals(35.0, entityDef.maxAngleDegrees)
+        assertEquals(1.8, entityDef.tolerance)
         assertTrue(entityDef.requireLineOfSight)
         assertEquals(EntityPickDefinition.FALLBACK_SELF, entityDef.fallback)
     }
@@ -103,22 +109,16 @@ class PickDynamicRangeTest {
         val definition = parse(
             """
             type: entity
-            max-duration-ticks: 20
+            duration: 20
             range: "20 + (node.sage_base.sage-F-03_a > 0 ? 3 : 0)"
-            max-angle-degrees: 35
-            require-line-of-sight: true
+            angle: 35
+            sight: true
             """,
         )
         val dynamic = definition as DynamicRangePickDefinition
 
         val baseScope = QueryScope(
-            nodeReader = { tree, node ->
-                if (tree == "sage_base" && node == "sage-F-03_a") {
-                    0
-                } else {
-                    0
-                }
-            },
+            nodeReader = { _, _ -> 0 },
             label = "test",
         )
         val upgradedScope = QueryScope(
@@ -146,10 +146,10 @@ class PickDynamicRangeTest {
         val definition = parse(
             """
             type: position
-            max-duration-ticks: 60
+            duration: 60
             range: "skill.var.pickRange"
-            placement: block-surface
-            require-line-of-sight: true
+            placement: surface
+            sight: true
             """,
         )
         val dynamic = definition as DynamicRangePickDefinition
@@ -158,15 +158,15 @@ class PickDynamicRangeTest {
         val resolved = dynamic.resolve(scope) as PositionPickDefinition
         assertEquals(18.0, resolved.range)
         assertEquals(18.0, resolved.fields()["range"])
-        assertEquals("block-surface", resolved.placement)
+        assertEquals("surface", resolved.placement)
         assertTrue(resolved.requireLineOfSight)
     }
 
     /**
-     * 加载期必须拒绝空值、非正字面量、非法文本与文本插值模板。
+     * 加载期必须拒绝空值、非正字面量、非法文本、负 tolerance 与旧破折号键。
      */
     @Test
-    fun rejectsInvalidRangeAtParseTime() {
+    fun rejectsInvalidRangeOrOldKeysAtParseTime() {
         val invalidRanges = listOf(
             "0",
             "-5",
@@ -181,13 +181,36 @@ class PickDynamicRangeTest {
                 parse(
                     """
                     type: entity
-                    max-duration-ticks: 20
+                    duration: 20
                     range: $raw
-                    max-angle-degrees: 35
-                    require-line-of-sight: true
+                    angle: 35
+                    sight: true
                     """,
                 )
             }, "expected parse failure for range=$raw")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parse(
+                """
+                type: entity
+                duration: 20
+                range: 15
+                angle: 35
+                sight: true
+                tolerance: -0.5
+                """,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parse(
+                """
+                type: entity
+                max-duration-ticks: 20
+                range: 15
+                max-angle-degrees: 35
+                require-line-of-sight: true
+                """,
+            )
         }
     }
 
@@ -199,10 +222,10 @@ class PickDynamicRangeTest {
         val definition = parse(
             """
             type: entity
-            max-duration-ticks: 20
+            duration: 20
             range: "<skill.var.pickRange>"
-            max-angle-degrees: 35
-            require-line-of-sight: true
+            angle: 35
+            sight: true
             """,
         ) as DynamicRangePickDefinition
 

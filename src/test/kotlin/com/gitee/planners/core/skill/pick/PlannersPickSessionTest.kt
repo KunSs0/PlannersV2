@@ -2,14 +2,15 @@ package com.gitee.planners.core.skill.pick
 
 import com.gitee.planners.api.pick.DirectionPickDefinition
 import com.gitee.planners.api.pick.EntityPickDefinition
+import com.gitee.planners.api.pick.PickCandidateFilter
 import com.gitee.planners.api.pick.PickCloseReason
 import com.gitee.planners.api.pick.PickContext
+import com.gitee.planners.api.pick.PickDefinition
 import com.gitee.planners.api.pick.PickDirectionInput
 import com.gitee.planners.api.pick.PickDirectionResult
 import com.gitee.planners.api.pick.PickEntityInput
 import com.gitee.planners.api.pick.PickEntityResult
 import com.gitee.planners.api.pick.PickLocResult
-import com.gitee.planners.api.pick.PickDefinition
 import com.gitee.planners.api.pick.PickPositionInput
 import com.gitee.planners.api.pick.PickPresentation
 import com.gitee.planners.api.pick.PickResult
@@ -32,12 +33,10 @@ import org.junit.jupiter.api.Test
 import org.mockbukkit.mockbukkit.MockBukkit
 import org.mockbukkit.mockbukkit.ServerMock
 import org.mockito.Mockito
+import java.util.UUID
 
 /**
- * Planners 自建的指向会话必须重新校验客户端上报，而不是直接信任候选。
- *
- * 覆盖位置（距离、地面）、实体（夹角、存活）与方向（俯仰角）三条路径，
- * 以及表现后端的 open/close 调用。
+ * Planners 自建的指向会话必须重新校验客户端上报，并统一驱动实体射线宽容解析与预览回调。
  */
 class PlannersPickSessionTest {
 
@@ -53,17 +52,21 @@ class PlannersPickSessionTest {
         presentation = RecordingPresentation()
     }
 
-    /** 每个用例后关闭 MockBukkit。 */
+    /**
+     * 每个用例后关闭 MockBukkit。
+     */
     @AfterEach
     fun reset() {
         MockBukkit.unmock()
     }
 
-    /** 合法落点应通过，并在开始与结束时通知表现后端。 */
+    /**
+     * 合法落点应通过，并在开始与结束时通知表现后端。
+     */
     @Test
     fun confirmPositionAcceptsStandingPoint() {
-        val definition = PositionPickDefinition(200, 16.0, "block-surface", true)
-        val session = session(definition, playerWithFloor())
+        val definition = PositionPickDefinition(200, 16.0, PositionPickDefinition.PLACEMENT_SURFACE, true)
+        val session = session(definition, playerWithFloor(), null)
         session.begin()
         val result = session.confirm(PickPositionInput(1L, 0.5, 64.0, 0.5))
         assertNotNull(result)
@@ -73,73 +76,146 @@ class PlannersPickSessionTest {
         assertEquals(1, presentation.closed)
     }
 
-    /** 超过距离上限的落点必须拒绝。 */
+    /**
+     * 超过距离上限的落点必须拒绝。
+     */
     @Test
     fun confirmPositionRejectsTooFar() {
-        val definition = PositionPickDefinition(200, 4.0, "block-surface", false)
-        val session = session(definition, playerWithFloor())
+        val definition = PositionPickDefinition(200, 4.0, PositionPickDefinition.PLACEMENT_SURFACE, false)
+        val session = session(definition, playerWithFloor(), null)
         val result = session.confirm(PickPositionInput(1L, 12.5, 64.0, 0.5))
         assertNull(result)
     }
 
-    /** 落点下方不是实心方块时必须拒绝。 */
+    /**
+     * 落点下方不是实心方块时必须拒绝。
+     */
     @Test
     fun confirmPositionRejectsWithoutFloor() {
-        val definition = PositionPickDefinition(200, 16.0, "block-surface", false)
+        val definition = PositionPickDefinition(200, 16.0, PositionPickDefinition.PLACEMENT_SURFACE, false)
         val world = Mockito.mock(World::class.java)
         mockBlocks(world, 0)
         val player = Mockito.mock(Player::class.java)
         Mockito.`when`(player.world).thenReturn(world)
         Mockito.`when`(player.eyeLocation).thenReturn(Location(world, 0.5, 64.0, 0.5))
-        val session = session(definition, player)
+        val session = session(definition, player, null)
         val result = session.confirm(PickPositionInput(1L, 0.5, 64.0, 0.5))
         assertNull(result)
     }
 
-    /** 夹角在上限内且上下文的实体可用时通过。 */
+    /**
+     * 夹角在上限内且目标存活时通过直指校验。
+     */
     @Test
     fun confirmEntityAcceptsWithinAngle() {
         val world = server.addSimpleWorld("world")
         val zombie = world.spawnEntity(Location(world, 0.5, 64.0, 3.0), EntityType.ZOMBIE)
         val definition = EntityPickDefinition(40, 16.0, 30.0, false, null)
-        val player = Mockito.mock(Player::class.java)
-        Mockito.`when`(player.world).thenReturn(world)
-        Mockito.`when`(player.eyeLocation).thenReturn(Location(world, 0.5, 65.0, 0.5))
-        val session = session(definition, player)
+        val player = mockPlayer(world, Location(world, 0.5, 64.0, 0.5))
+        val session = session(definition, player, null)
         val aim = targetDirection(player.eyeLocation, zombie)
         val result = session.confirm(PickEntityInput(1L, zombie.uniqueId, aim[0], aim[1], aim[2]))
         assertNotNull(result)
         assertTrue(result is PickEntityResult)
     }
 
-    /** 相机朝向与目标方向夹角超限时必须拒绝。 */
+    /**
+     * 相机朝向与目标方向夹角超限时必须拒绝。
+     */
     @Test
     fun confirmEntityRejectsBeyondAngle() {
         val world = server.addSimpleWorld("world")
         val zombie = world.spawnEntity(Location(world, 0.5, 64.0, 3.0), EntityType.ZOMBIE)
         val definition = EntityPickDefinition(40, 16.0, 30.0, false, null)
-        val player = Mockito.mock(Player::class.java)
-        Mockito.`when`(player.world).thenReturn(world)
-        Mockito.`when`(player.eyeLocation).thenReturn(Location(world, 0.5, 65.0, 0.5))
-        val session = session(definition, player)
+        val player = mockPlayer(world, Location(world, 0.5, 64.0, 0.5))
+        val session = session(definition, player, null)
         val result = session.confirm(PickEntityInput(1L, zombie.uniqueId, 0.0, 0.0, -1.0))
         assertNull(result)
     }
 
-    /** 客户端没有上报实体时不做几何校验，按未选中返回，由会话层决定是否兜底。 */
+    /**
+     * 未启用宽容时，客户端没有上报实体按未选中返回，由会话层决定是否兜底。
+     */
     @Test
     fun confirmEntityWithoutReportedTargetReturnsNull() {
         val definition = EntityPickDefinition(40, 16.0, 30.0, false, EntityPickDefinition.FALLBACK_SELF)
-        val session = session(definition, playerWithFloor())
+        val session = session(definition, playerWithFloor(), null)
         val result = session.confirm(PickEntityInput(1L, null, 0.0, 0.0, 1.0))
         assertNull(result)
     }
 
-    /** 俯仰角超过上限的方向必须拒绝，水平方向必须通过。 */
+    /**
+     * 启用 `tolerance` 后，自动在合规候选中选离射线最近的实体，天然穿透挡路的非候选实体。
+     */
+    @Test
+    fun toleranceSelectsClosestFilteredEntityToRayAndIgnoresBlocker() {
+        val world = server.addSimpleWorld("world")
+        val blockerMob = world.spawnEntity(Location(world, 0.0, 64.0, 4.0), EntityType.ZOMBIE)
+        val nearAlly = world.spawnEntity(Location(world, 0.8, 64.0, 8.0), EntityType.VILLAGER)
+        val sideAlly = world.spawnEntity(Location(world, 1.8, 64.0, 8.0), EntityType.VILLAGER)
+        val farOffAlly = world.spawnEntity(Location(world, 4.5, 64.0, 8.0), EntityType.VILLAGER)
+
+        val player = mockPlayer(world, Location(world, 0.0, 64.0, 0.0))
+        val allowedIds = setOf(nearAlly.uniqueId, sideAlly.uniqueId, farOffAlly.uniqueId)
+        val filter = object : PickCandidateFilter {
+            override fun accept(entity: Entity): Boolean {
+                return allowedIds.contains(entity.uniqueId)
+            }
+        }
+        val definition = EntityPickDefinition(200, 15.0, 50.0, false, EntityPickDefinition.FALLBACK_SELF, 2.0)
+        val session = session(definition, player, filter)
+
+        // 客户端射线被正前方的 blockerMob 挡住，仍应穿透选出离射线最近（0.8 格 <= 2.0）的 nearAlly
+        val rayAlongZ = PickEntityInput(1L, blockerMob.uniqueId, 0.0, 0.0, 1.0, 0.0, 65.0, -2.0)
+        session.update(rayAlongZ)
+        assertEquals(listOf<UUID?>(nearAlly.uniqueId), presentation.candidates)
+
+        // 同目标持续瞄准不重复回调
+        session.update(rayAlongZ)
+        assertEquals(1, presentation.candidates.size)
+
+        // 确认结果与预览完全一致
+        val confirmed = session.confirm(rayAlongZ) as? PickEntityResult
+        assertNotNull(confirmed)
+        assertEquals(nearAlly.uniqueId, confirmed!!.entity.uniqueId)
+
+        // 准星偏到无合规目标覆盖的空地（距最近候选 > 2.0 格），预览清空且确认返回 null
+        val aimEmpty = PickEntityInput(1L, null, -1.0, 0.0, 0.0, 0.0, 65.0, -2.0)
+        session.update(aimEmpty)
+        assertEquals(listOf<UUID?>(nearAlly.uniqueId, null), presentation.candidates)
+        assertNull(session.confirm(aimEmpty))
+    }
+
+    /**
+     * 启用 `tolerance` 后，客户端直指命中合规实体时优先锁定该直指目标。
+     */
+    @Test
+    fun tolerancePrefersDirectHitCandidate() {
+        val world = server.addSimpleWorld("world")
+        val allyA = world.spawnEntity(Location(world, 0.2, 64.0, 6.0), EntityType.VILLAGER)
+        val allyB = world.spawnEntity(Location(world, 0.9, 64.0, 8.0), EntityType.VILLAGER)
+        val player = mockPlayer(world, Location(world, 0.0, 64.0, 0.0))
+        val filter = object : PickCandidateFilter {
+            override fun accept(entity: Entity): Boolean {
+                return entity.uniqueId == allyA.uniqueId || entity.uniqueId == allyB.uniqueId
+            }
+        }
+        val definition = EntityPickDefinition(200, 15.0, 50.0, false, null, 2.0)
+        val session = session(definition, player, filter)
+
+        val directB = PickEntityInput(1L, allyB.uniqueId, 0.0, 0.0, 1.0, 0.0, 65.0, 0.0)
+        val confirmed = session.confirm(directB) as? PickEntityResult
+        assertNotNull(confirmed)
+        assertEquals(allyB.uniqueId, confirmed!!.entity.uniqueId)
+    }
+
+    /**
+     * 俯仰角超过上限的方向必须拒绝，水平方向必须通过。
+     */
     @Test
     fun confirmDirectionChecksPitchLimit() {
         val definition = DirectionPickDefinition(30, 30.0)
-        val session = session(definition, playerWithFloor())
+        val session = session(definition, playerWithFloor(), null)
         assertNull(session.confirm(PickDirectionInput(1L, 0.0, 1.0, 0.0)))
         val result: PickResult? = session.confirm(PickDirectionInput(1L, 1.0, 0.0, 0.0))
         assertTrue(result is PickDirectionResult)
@@ -150,12 +226,30 @@ class PlannersPickSessionTest {
      *
      * @param definition 本次定义。
      * @param player 施法者替身。
+     * @param filter 候选过滤器。
      * @return 会话实例。
      */
-    private fun session(definition: PickDefinition, player: Player): PlannersPickSession {
+    private fun session(definition: PickDefinition, player: Player, filter: PickCandidateFilter?): PlannersPickSession {
         val skill = Mockito.mock(PlayerSkill::class.java)
-        val context = PickContext(1L, player, skill, definition, "keyboard.f", null)
+        val context = PickContext(1L, player, skill, definition, "keyboard.f", filter)
         return PlannersPickSession(context, presentation)
+    }
+
+    /**
+     * 构造带世界坐标与眼睛位置的施法者替身。
+     *
+     * @param world 所在世界。
+     * @param location 脚底位置。
+     * @return 施法者替身。
+     */
+    private fun mockPlayer(world: World, location: Location): Player {
+        val player = Mockito.mock(Player::class.java)
+        Mockito.`when`(player.uniqueId).thenReturn(UUID.randomUUID())
+        Mockito.`when`(player.world).thenReturn(world)
+        Mockito.`when`(player.location).thenReturn(location)
+        Mockito.`when`(player.eyeLocation).thenReturn(location.clone().add(0.0, 1.62, 0.0))
+        Mockito.`when`(player.hasLineOfSight(Mockito.any(Entity::class.java))).thenReturn(true)
+        return player
     }
 
     /**
@@ -167,7 +261,9 @@ class PlannersPickSessionTest {
         val world = Mockito.mock(World::class.java)
         mockBlocks(world, 63)
         val player = Mockito.mock(Player::class.java)
+        Mockito.`when`(player.uniqueId).thenReturn(UUID.randomUUID())
         Mockito.`when`(player.world).thenReturn(world)
+        Mockito.`when`(player.location).thenReturn(Location(world, 0.5, 64.0, 0.5))
         Mockito.`when`(player.eyeLocation).thenReturn(Location(world, 0.5, 64.0, 0.5))
         Mockito.`when`(player.hasLineOfSight(Mockito.any(Entity::class.java))).thenReturn(true)
         return player
@@ -205,7 +301,9 @@ class PlannersPickSessionTest {
         return doubleArrayOf(dx / length, dy / length, dz / length)
     }
 
-    /** 记录 open/close 次数的表现后端替身。 */
+    /**
+     * 记录 open/candidate/close 调用的表现后端替身。
+     */
     private class RecordingPresentation : PickPresentation {
 
         /** open 调用次数。 */
@@ -214,8 +312,20 @@ class PlannersPickSessionTest {
         /** close 调用次数。 */
         var closed: Int = 0
 
+        /** 历次候选变更记录的实体 UUID。 */
+        val candidates: MutableList<UUID?> = ArrayList()
+
         override fun open(context: PickContext) {
             opened += 1
+        }
+
+        override fun onCandidateChanged(context: PickContext, candidate: Entity?) {
+            val id = if (candidate != null) {
+                candidate.uniqueId
+            } else {
+                null
+            }
+            candidates.add(id)
         }
 
         override fun close(context: PickContext, reason: PickCloseReason) {

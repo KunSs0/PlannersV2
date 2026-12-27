@@ -11,21 +11,22 @@ import taboolib.module.configuration.Configuration
 /**
  * 验证 `__option__.pick.fallback` 的解析与透传。
  *
- * 兜底策略决定“没有选中任何合规实体”时技能是否继续，配置写错必须直接报错，
- * 不能静默当作未声明。
+ * 兜底策略决定“没有选中任何合规实体”时技能是否继续，配置写错必须直接报错，不能静默当作未声明。
  */
 class EntityPickFallbackTest {
 
-    /** 声明 `self` 时必须解析成自救，并随字段表下发给表现层。 */
+    /**
+     * 声明 `self` 时必须解析成自救，并随字段表下发给表现层。
+     */
     @Test
     fun parsesSelfFallback() {
         val definition = parse(
             """
             type: entity
-            max-duration-ticks: 20
+            duration: 20
             range: 20
-            max-angle-degrees: 35
-            require-line-of-sight: true
+            angle: 35
+            sight: true
             fallback: self
             """,
         )
@@ -34,16 +35,18 @@ class EntityPickFallbackTest {
         assertEquals(EntityPickDefinition.FALLBACK_SELF, entityDefinition.fields()["fallback"])
     }
 
-    /** 未声明兜底时保持 null，指向失败仍按原语义派发失败反馈。 */
+    /**
+     * 未声明兜底时保持 null，指向失败仍按原语义派发失败反馈。
+     */
     @Test
     fun keepsNullWhenAbsent() {
         val definition = parse(
             """
             type: entity
-            max-duration-ticks: 20
+            duration: 20
             range: 20
-            max-angle-degrees: 35
-            require-line-of-sight: true
+            angle: 35
+            sight: true
             """,
         )
         val entityDefinition = definition as EntityPickDefinition
@@ -51,17 +54,19 @@ class EntityPickFallbackTest {
         assertNull(entityDefinition.fields()["fallback"])
     }
 
-    /** 未内置的兜底策略必须报错，避免配置写了却被忽略。 */
+    /**
+     * 未内置的兜底策略必须报错，避免配置写了却被忽略。
+     */
     @Test
     fun rejectsUnknownFallback() {
         val error = assertThrows(IllegalArgumentException::class.java) {
             parse(
                 """
                 type: entity
-                max-duration-ticks: 20
+                duration: 20
                 range: 20
-                max-angle-degrees: 35
-                require-line-of-sight: true
+                angle: 35
+                sight: true
                 fallback: nearest-ally
                 """,
             )
