@@ -23,6 +23,9 @@ import kotlin.math.sqrt
  */
 object EntityPickResolver {
 
+    /** 客户端上报相机坐标相对施法者眼睛允许的最大偏移距离（格），超限时回退施法者眼部坐标。 */
+    private const val MAX_CAMERA_OFFSET_DISTANCE = 12.0
+
     /**
      * 解析当前实体指向的唯一命中目标。
      *
@@ -58,7 +61,8 @@ object EntityPickResolver {
             return null
         }
         val aim = resolveAimDirection(player, input)
-        if (!passesBaseChecks(player, entity, definition, filter, aim)) {
+        val rayOrigin = resolveRayOrigin(player, input)
+        if (!passesBaseChecks(player, entity, definition, filter, rayOrigin, aim)) {
             return null
         }
         return entity
@@ -87,7 +91,7 @@ object EntityPickResolver {
         var bestProj = Double.MAX_VALUE
 
         for (candidate in candidates) {
-            if (!passesBaseChecks(player, candidate, definition, filter, aim)) {
+            if (!passesBaseChecks(player, candidate, definition, filter, rayOrigin, aim)) {
                 continue
             }
             val center = entityCenter(candidate)
@@ -187,16 +191,20 @@ object EntityPickResolver {
     }
 
     /**
-     * 执行实体通用校验：存活、旁观剔除、距离、眼部夹角、方块视线与过滤链。
+     * 执行实体通用校验：存活、旁观剔除、距离、同源射线夹角、方块视线与过滤链。
+     *
+     * 夹角以与 `aim` 同源的 [rayOrigin] 为起点计算，消除第三人称过肩相机在近距离（0~2 格）
+     * 产生的视差死区；同时保持以施法者眼睛为准的射程与方块视线校验。
      *
      * @param player 当前施法者。
      * @param entity 候选实体。
      * @param definition 实体指向定义。
      * @param filter 候选过滤器。
+     * @param rayOrigin 经过合理性校验的射线起点（渲染相机坐标或施法者眼部位置）。
      * @param aim 归一化后的瞄准方向向量。
      * @return 全部通过时返回 true。
      */
-    private fun passesBaseChecks(player: Player, entity: Entity, definition: EntityPickDefinition, filter: PickCandidateFilter?, aim: Vector): Boolean {
+    private fun passesBaseChecks(player: Player, entity: Entity, definition: EntityPickDefinition, filter: PickCandidateFilter?, rayOrigin: Location, aim: Vector): Boolean {
         if (entity.uniqueId == player.uniqueId) {
             return false
         }
@@ -216,7 +224,7 @@ object EntityPickResolver {
             return false
         }
         val center = entityCenter(entity)
-        val target = center.toVector().subtract(eye.toVector())
+        val target = center.toVector().subtract(rayOrigin.toVector())
         if (target.lengthSquared() > 0.0 && aim.lengthSquared() > 0.0) {
             val dot = aim.dot(target.normalize())
             val angle = Math.toDegrees(acos(dot.coerceIn(-1.0, 1.0)))
@@ -253,20 +261,24 @@ object EntityPickResolver {
     }
 
     /**
-     * 解析射线起点：优先使用客户端上报相机坐标，缺失时回退施法者眼部位置。
+     * 解析射线起点：优先使用合理偏移范围内的客户端上报相机坐标，缺失或异常偏远时回退施法者眼部位置。
      *
      * @param player 当前施法者。
      * @param input 客户端上报快照。
      * @return 射线起点坐标。
      */
     private fun resolveRayOrigin(player: Player, input: PickEntityInput): Location {
+        val eye = player.eyeLocation
         val camX = input.camX
         val camY = input.camY
         val camZ = input.camZ
         if (camX != null && camY != null && camZ != null) {
-            return Location(player.world, camX, camY, camZ)
+            val cameraLocation = Location(player.world, camX, camY, camZ)
+            if (cameraLocation.distance(eye) <= MAX_CAMERA_OFFSET_DISTANCE) {
+                return cameraLocation
+            }
         }
-        return player.eyeLocation
+        return eye
     }
 
     /**

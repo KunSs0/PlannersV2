@@ -210,6 +210,49 @@ class PlannersPickSessionTest {
     }
 
     /**
+     * 过肩相机在目标距玩家模型 0~2 格内时，夹角必须以相机起点计算，不能因眼睛视差被拒。
+     */
+    @Test
+    fun overShoulderCameraSelectsCloseRangeTargetWithinTwoBlocks() {
+        val world = server.addSimpleWorld("world")
+        val player = mockPlayer(world, Location(world, 0.0, 64.0, 0.0))
+        // 模拟 wand-combat 过肩视角：相机在角色右后上方 (+1.31, +0.29, -5.15)
+        // 目标站在角色右侧 1.31 格、前向 0.5 格处（距玩家模型 < 2 格），正好位于相机准星正线上
+        val closeAlly = world.spawnEntity(Location(world, 1.31, 64.0, 0.5), EntityType.VILLAGER)
+        val filter = object : PickCandidateFilter {
+            override fun accept(entity: Entity): Boolean {
+                return entity.uniqueId == closeAlly.uniqueId
+            }
+        }
+        // 同时覆盖宽容模式（tolerance=2.0）与严格直指模式（tolerance=0.0, angle=35）
+        val tolerantSession = session(EntityPickDefinition(200, 15.0, 35.0, false, null, 2.0), player, filter)
+        val directSession = session(EntityPickDefinition(200, 15.0, 35.0, false, null, 0.0), player, filter)
+
+        val closeAim = PickEntityInput(1L, closeAlly.uniqueId, 0.0, -0.15, 0.99, 1.31, 65.91, -5.15)
+        val tolerantResult = tolerantSession.confirm(closeAim) as? PickEntityResult
+        val directResult = directSession.confirm(closeAim) as? PickEntityResult
+        assertNotNull(tolerantResult)
+        assertNotNull(directResult)
+        assertEquals(closeAlly.uniqueId, tolerantResult!!.entity.uniqueId)
+        assertEquals(closeAlly.uniqueId, directResult!!.entity.uniqueId)
+    }
+
+    /**
+     * 上报异常遥远的伪造相机坐标时，自动回退玩家眼部坐标校验以防止绕过角度限制。
+     */
+    @Test
+    fun forgedFarCameraFallsBackToPlayerEyeForAngleCheck() {
+        val world = server.addSimpleWorld("world")
+        val player = mockPlayer(world, Location(world, 0.0, 64.0, 0.0))
+        val sideTarget = world.spawnEntity(Location(world, 3.0, 64.0, 0.0), EntityType.ZOMBIE)
+        val session = session(EntityPickDefinition(40, 16.0, 20.0, false, null, 0.0), player, null)
+
+        // 伪造一个距玩家 50 格远的相机点对准 sideTarget，应回退到玩家眼部并因夹角 90° > 20° 拒绝
+        val forged = PickEntityInput(1L, sideTarget.uniqueId, 0.0, 0.0, 1.0, 3.0, 65.0, -50.0)
+        assertNull(session.confirm(forged))
+    }
+
+    /**
      * 俯仰角超过上限的方向必须拒绝，水平方向必须通过。
      */
     @Test
