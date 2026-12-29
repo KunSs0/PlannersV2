@@ -101,6 +101,6 @@ class PlannersHostServices(
         if (skill != null && (lower == "level" || lower == "id" || lower == "name")) {
             return scope.skillFieldReader(skill, lower)
         }
-        return null
+        return scope.skillVariableReader(name)
     }
 }

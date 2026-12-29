@@ -13,6 +13,7 @@ import com.gitee.action.api.spi.ActionTrigger as ApiTrigger
 import com.gitee.action.api.statement.TriggerFacts
 import com.gitee.action.api.statement.TriggerKind
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 技能动作到 Action 的适配层。
@@ -168,14 +169,35 @@ object PlannersActionBridges {
         return ActionFacade.triggers().register(TriggerBridge(delegate), owner)
     }
 
+    private const val MAX_ARGUMENTS_CACHE_SIZE = 4096
+
+    /** 按已编译 Action 参数对象缓存 Planners 侧参数视图，避免运行期重复解析。 */
+    private val argumentsCache = ConcurrentHashMap<ApiArguments, ActionArguments>()
+
     /**
-     * 把 Action 参数转换为技能参数。
+     * 清空参数转换缓存（供重载或测试使用）。
+     */
+    internal fun clearArgumentsCache() {
+        argumentsCache.clear()
+    }
+
+    /**
+     * 把 Action 参数转换为技能参数，命中缓存时直接复用不可变解析结果。
      *
      * @param arguments Action 参数
      * @return 技能参数
      */
-    private fun convert(arguments: ApiArguments): ActionArguments {
-        return ActionArguments(arguments.all(), arguments.getPath())
+    internal fun convert(arguments: ApiArguments): ActionArguments {
+        val cached = argumentsCache[arguments]
+        if (cached != null) {
+            return cached
+        }
+        val converted = ActionArguments(arguments.all(), arguments.getPath())
+        if (argumentsCache.size >= MAX_ARGUMENTS_CACHE_SIZE) {
+            argumentsCache.clear()
+        }
+        argumentsCache[arguments] = converted
+        return converted
     }
 
     /**

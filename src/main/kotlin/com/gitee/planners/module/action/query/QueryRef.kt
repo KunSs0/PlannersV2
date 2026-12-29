@@ -188,13 +188,10 @@ class QueryRef private constructor(
             return scope.variables[key]
         }
         val skill = scope.skill
-        if (skill == null) {
-            return null
-        }
-        if (key == "level" || key == "id" || key == "name") {
+        if (skill != null && (key == "level" || key == "id" || key == "name")) {
             return scope.skillFieldReader(skill, key)
         }
-        return null
+        return scope.skillVariableReader(name)
     }
 
     companion object {
@@ -262,11 +259,49 @@ class QueryRef private constructor(
          * @return 表达式文本；解析失败时返回 null，由调用方按字面量处理。
          */
         private fun tryExpression(text: String, label: String): QueryExpression? {
-            try {
-                return validateExpression(text, label, false)
+            if (isSimpleUnknownIdentifier(text)) {
+                return null
+            }
+            val compiled = try {
+                QueryExpression.parse(text, label)
             } catch (exception: IllegalArgumentException) {
                 return null
             }
+            for (root in compiled.roots()) {
+                if (QueryRoot.of(root) == null) {
+                    return null
+                }
+            }
+            return compiled
+        }
+
+        /**
+         * 判断文本是否为单个非查询根的简单字面量标识（如 `passive`、`ally`、`planners.knight_skill_10`），
+         * 提前短路避免表达式解析与异常构造开销。
+         */
+        private fun isSimpleUnknownIdentifier(text: String): Boolean {
+            if (text.isEmpty()) {
+                return true
+            }
+            val first = text[0]
+            if (!first.isLetter() && first != '_') {
+                return false
+            }
+            var dotIndex = -1
+            for (i in 1 until text.length) {
+                val ch = text[i]
+                if (ch == '.') {
+                    if (dotIndex < 0) {
+                        dotIndex = i
+                    }
+                    continue
+                }
+                if (!ch.isLetterOrDigit() && ch != '_' && ch != '-') {
+                    return false
+                }
+            }
+            val root = if (dotIndex > 0) text.substring(0, dotIndex) else text
+            return QueryRoot.of(root) == null
         }
 
         /**

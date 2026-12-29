@@ -73,18 +73,19 @@ object ActionScopeFactory {
             return forPlayer(player, null, 0, payload, null, "trigger:" + spec.skillId, payload, caster)
         }
         val level = resolveSkillLevel(player, spec.skillId)
-        val execution = com.gitee.planners.core.skill.context.SkillExecutionContext.create(
-            player,
-            level,
-            skill,
-            emptyMap(),
+        // 事件载荷直接作为 variables 注入（保持事件字段优先），技能变量改为按需惰性求值，
+        // 避免触发器在流程条件不满足时为未命中的技能预计算全部展示变量。
+        return forPlayer(
+            player = player,
+            skill = skill,
+            level = level,
+            variables = payload,
+            target = null,
+            label = "trigger:" + spec.skillId,
+            payload = payload,
+            caster = caster,
+            lazySkillVariables = true,
         )
-        // 技能变量先放，事件载荷后覆盖：<skill.damage> 这类事件字段优先，
-        // 其余 <skill.参数> 仍能读到该玩家在当前等级下的值。
-        val variables = LinkedHashMap<String, Any?>()
-        variables.putAll(skill.evaluateDisplayVariables(execution))
-        variables.putAll(payload)
-        return forPlayer(player, skill, level, variables, null, "trigger:" + spec.skillId, payload, caster)
     }
 
     /**
@@ -178,6 +179,7 @@ object ActionScopeFactory {
                 skill = skill,
                 job = resolvedJob,
                 template = template,
+                variables = variables,
                 label = label,
                 skillFieldReader = skillFieldReader,
                 jobFieldReader = jobFieldReader,
@@ -404,25 +406,32 @@ object ActionScopeFactory {
         if (job == null || job.immutableVariables.isEmpty()) {
             return { null }
         }
-        val evaluator = JobVariableEvaluator(job) { variableReader ->
-            QueryScope(
-                sender = player,
-                caster = caster,
-                target = target,
-                job = job,
-                profile = template,
-                variables = emptyMap(),
-                jobFieldReader = jobFieldReader,
-                jobVariableReader = variableReader,
-                profileFieldReader = profileFieldReader,
-                dataReader = dataReader,
-                attrReader = attrReader,
-                nodeReader = nodeReader,
-                label = if (label.isEmpty()) "job:" + job.id else label + ":job:" + job.id,
-                anchoredReader = anchoredReader,
-            )
+        var evaluator: JobVariableEvaluator? = null
+        return { name ->
+            var current = evaluator
+            if (current == null) {
+                current = JobVariableEvaluator(job) { variableReader ->
+                    QueryScope(
+                        sender = player,
+                        caster = caster,
+                        target = target,
+                        job = job,
+                        profile = template,
+                        variables = emptyMap(),
+                        jobFieldReader = jobFieldReader,
+                        jobVariableReader = variableReader,
+                        profileFieldReader = profileFieldReader,
+                        dataReader = dataReader,
+                        attrReader = attrReader,
+                        nodeReader = nodeReader,
+                        label = if (label.isEmpty()) "job:" + job.id else label + ":job:" + job.id,
+                        anchoredReader = anchoredReader,
+                    )
+                }
+                evaluator = current
+            }
+            current.resolve(name)
         }
-        return { name -> evaluator.resolve(name) }
     }
 
     /**
@@ -434,6 +443,7 @@ object ActionScopeFactory {
      * @param skill 当前技能；为空时返回恒空读取器。
      * @param job 当前职业。
      * @param template 玩家档案。
+     * @param variables 作用域已有的变量快照（如事件载荷）。
      * @param label 配置路径前缀。
      * @param skillFieldReader 技能字段读取器。
      * @param jobFieldReader 职业字段读取器。
@@ -452,6 +462,7 @@ object ActionScopeFactory {
         skill: ImmutableSkill?,
         job: ImmutableJob?,
         template: PlayerTemplate?,
+        variables: Map<String, Any?>,
         label: String,
         skillFieldReader: (Any, String) -> Any?,
         jobFieldReader: (Any, String) -> Any?,
@@ -465,28 +476,35 @@ object ActionScopeFactory {
         if (skill == null || skill.immutableVariables.isEmpty()) {
             return { null }
         }
-        val evaluator = SkillVariableEvaluator(skill) { variableReader ->
-            QueryScope(
-                sender = player,
-                caster = caster,
-                target = target,
-                skill = skill,
-                job = job,
-                profile = template,
-                variables = emptyMap(),
-                skillFieldReader = skillFieldReader,
-                skillVariableReader = variableReader,
-                jobFieldReader = jobFieldReader,
-                jobVariableReader = jobVariableReader,
-                profileFieldReader = profileFieldReader,
-                dataReader = dataReader,
-                attrReader = attrReader,
-                nodeReader = nodeReader,
-                label = if (label.isEmpty()) "skill:" + skill.id else label,
-                anchoredReader = anchoredReader,
-            )
+        var evaluator: SkillVariableEvaluator? = null
+        return { name ->
+            var current = evaluator
+            if (current == null) {
+                current = SkillVariableEvaluator(skill) { variableReader ->
+                    QueryScope(
+                        sender = player,
+                        caster = caster,
+                        target = target,
+                        skill = skill,
+                        job = job,
+                        profile = template,
+                        variables = variables,
+                        skillFieldReader = skillFieldReader,
+                        skillVariableReader = variableReader,
+                        jobFieldReader = jobFieldReader,
+                        jobVariableReader = jobVariableReader,
+                        profileFieldReader = profileFieldReader,
+                        dataReader = dataReader,
+                        attrReader = attrReader,
+                        nodeReader = nodeReader,
+                        label = if (label.isEmpty()) "skill:" + skill.id else label,
+                        anchoredReader = anchoredReader,
+                    )
+                }
+                evaluator = current
+            }
+            current.resolve(name)
         }
-        return { name -> evaluator.resolve(name) }
     }
 
     /** 读取档案字段。 */
