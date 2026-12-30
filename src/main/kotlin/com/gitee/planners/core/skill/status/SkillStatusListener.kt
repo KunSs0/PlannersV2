@@ -1,6 +1,7 @@
 package com.gitee.planners.core.skill.status
 
 import com.gitee.planners.api.event.player.BackpackEquipEvent
+import com.gitee.planners.api.event.player.BackpackPageSwitchEvent
 import com.gitee.planners.api.event.player.PlayerMagicPointEvent
 import com.gitee.planners.api.event.player.PlayerProfileLoadedEvent
 import com.gitee.planners.api.event.player.PlayerRouteClearedEvent
@@ -98,6 +99,19 @@ object SkillStatusListener : Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onUnequip(event: BackpackEquipEvent.Unequip) {
         PlayerSkillStatus.invalidate(event.player, "equip")
+    }
+
+    /**
+     * 切换技能栏页后同步重算当前页技能可用性，避免备用页首帧滞留旧页状态。
+     *
+     * @param event 技能栏切页后事件。
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onBackpackPageSwitch(event: BackpackPageSwitchEvent.Post) {
+        val player = event.player
+        if (player.isOnline && PlayerSkillStatus.enabled()) {
+            PlayerSkillStatus.check(player)
+        }
     }
 
     /**

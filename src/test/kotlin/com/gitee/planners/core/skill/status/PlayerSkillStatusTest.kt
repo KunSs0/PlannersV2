@@ -1,5 +1,6 @@
 package com.gitee.planners.core.skill.status
 
+import com.gitee.planners.api.event.player.BackpackPageSwitchEvent
 import com.gitee.planners.api.event.player.PlayerMagicPointEvent
 import com.gitee.planners.api.event.player.PlayerProfileLoadedEvent
 import com.gitee.planners.api.event.player.PlayerSkillCooldownEvent
@@ -244,6 +245,35 @@ class PlayerSkillStatusTest {
         SkillStatusListener.onMagicPoint(magicEvent)
         SkillStatusListener.onProfileLoaded(profileEvent)
         assertEquals(1, scheduledTasks.size)
+    }
+
+    /** 切换技能栏页后立即同步重算当前页技能状态并派发变更，不等待合并延迟。 */
+    @Test
+    fun backpackPageSwitchRecomputesStatusImmediately() {
+        val player = mockPlayer()
+        var activePage = 0
+        PlayerSkillStatus.checkEvaluator = {
+            val skills = if (activePage == 0) {
+                linkedMapOf("main_skill" to PlayerSkillStatus.Status(true, null))
+            } else {
+                linkedMapOf("alt_skill" to PlayerSkillStatus.Status(false, "mana"))
+            }
+            Pair(emptyList(), skills)
+        }
+
+        PlayerSkillStatus.check(player)
+        assertEquals(1, changeEvents.size)
+        assertEquals(setOf("main_skill"), PlayerSkillStatus.current(player).keys)
+
+        activePage = 1
+        val switchEvent = Mockito.mock(BackpackPageSwitchEvent.Post::class.java)
+        Mockito.`when`(switchEvent.player).thenReturn(player)
+        SkillStatusListener.onBackpackPageSwitch(switchEvent)
+
+        assertEquals(0, scheduledTasks.size)
+        assertEquals(2, changeEvents.size)
+        assertEquals(setOf("alt_skill"), PlayerSkillStatus.current(player).keys)
+        assertEquals("mana", PlayerSkillStatus.current(player)["alt_skill"]!!.reason)
     }
 
     /** 构造在线玩家替身。 */
