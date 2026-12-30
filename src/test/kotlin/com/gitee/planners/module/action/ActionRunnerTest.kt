@@ -217,6 +217,28 @@ class ActionRunnerTest {
     }
 
     /**
+     * `server` 流程通过 `call` 转发事件触发器到子流程时，子流程的 `@target` 仍可读取事件载荷。
+     */
+    @Test
+    fun serverFlowCallForwardsPayloadTargetToSubFlow() {
+        val yaml = """
+            server:
+              - 'call{func=onHit} ~on_test_payload{tag=alpha}'
+            onHit:
+              - 'target-record @target'
+        """.trimIndent()
+        val spec = ActionParser.parse("test", section(yaml + "\n"), "action")
+        val location = Location(null, 2.5, 65.0, -4.5)
+        val scope = QueryScope(
+            label = "test",
+            payload = mapOf<String, Any?>("tag" to "alpha", "target" to location),
+        )
+        val executed = ActionRunner.fire(spec!!, "on_test_payload", scope)
+        assertEquals(1, executed)
+        assertEquals(listOf("2.5,65.0,-4.5"), TARGET_RECORDS)
+    }
+
+    /**
      * `server` 流程里不能出现技能作用域目标器，即使该行带触发器。
      */
     @Test
